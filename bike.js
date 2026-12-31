@@ -1,17 +1,29 @@
 // 单位为米。轮胎外半径 = 轮辋半径 + 胎宽 × 扁平比。
+function wheel(widthMm, aspect, inches) {
+  const width = widthMm / 1000;
+  const rim = inches * 0.0127;
+  return { width, rim, radius: rim + width * aspect / 100 };
+}
+
 // 加速、转速和换挡点按游戏路线调校。
 export const bikes = [
   {
     id: '368g', name: '升仕 368G', brand: 'ZONTES', model: '368G', color: '钢琴黑', swatch: '#191d24',
     wheelbase: 1.56, halfLength: 2.23 / 2, halfWidth: 0.925 / 2,
-    frontRadius: 17 * 0.0127 + 0.110 * 0.70, rearRadius: 14 * 0.0127 + 0.150 * 0.70,
+    front: wheel(110, 70, 17), rear: wheel(150, 70, 14),
     acceleration: 6.2, idle: 1500, cylinders: 1,
   },
   {
     id: 'gsx8s', name: '铃木 GSX-8S', brand: 'SUZUKI', model: 'GSX-8S', color: '珍珠宇宙蓝', swatch: '#159eff',
     wheelbase: 1.465, halfLength: 2.115 / 2, halfWidth: 0.775 / 2,
-    frontRadius: 17 * 0.0127 + 0.120 * 0.70, rearRadius: 17 * 0.0127 + 0.180 * 0.55,
+    front: wheel(120, 70, 17), rear: wheel(180, 55, 17),
     acceleration: 8.1, idle: 1300, cylinders: 2, shiftKmh: [27, 46, 65, 84, 101],
+  },
+  {
+    id: '175v', name: '升仕 175V', brand: 'ZONTES', model: '175V', color: '星空灰', swatch: '#979fa8',
+    wheelbase: 1.375, halfLength: 1.985 / 2, halfWidth: 0.75 / 2,
+    front: wheel(110, 70, 14), rear: wheel(130, 70, 13),
+    acceleration: 4.8, idle: 1700, cylinders: 1,
   },
 ];
 

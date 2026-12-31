@@ -282,8 +282,8 @@ export function createDrive(scene, vehicle, obstacles = []) {
     const n = Math.ceil(dt * 60 - 1e-6) || 1;
     for (let i = 0; i < n; i++) physics(dt / n, input);
     pose();
-    drive.frontSpin = (drive.frontSpin + drive.speed * dt / bike.frontRadius) % (Math.PI * 2);
-    drive.wheelSpin = (drive.wheelSpin + drive.speed * dt / bike.rearRadius) % (Math.PI * 2);
+    drive.frontSpin = (drive.frontSpin + drive.speed * dt / bike.front.radius) % (Math.PI * 2);
+    drive.wheelSpin = (drive.wheelSpin + drive.speed * dt / bike.rear.radius) % (Math.PI * 2);
     const slip = Math.max(Math.abs(vLat), input.hand && Math.abs(drive.speed) > 2 ? 3 : 0);
     const launch = (input.gas || input.throttle > 0) && drive.speed >= 0 && drive.speed < 7 ? Math.max(0, throttle) * (1 - drive.speed / 7) : 0;
     dust.emit(dt, { x, z, wheelbase: bike.wheelbase, b: basis(h), speed: drive.speed, vLat, slip, off: offAmt, launch });

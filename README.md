@@ -6,7 +6,7 @@
 
 ![从经幡旁出发，沿湖驶向北岸垭口](preview.jpg)
 
-骑上升仕 368G 或铃木 GSX-8S，从山坡的风马旗出发，沿右手边的湖岸行驶，穿过垭口的经幡。路面以外的砂石会降低抓地力；入弯前收油，回到车辙后再加速。路线约 2.4 公里，为虚构场景，海拔和距离仅用于游戏。
+骑上升仕 368G、铃木 GSX-8S 或升仕 175V，从山坡的风马旗出发，沿右手边的湖岸行驶，穿过垭口的经幡。路面以外的砂石会降低抓地力；入弯前收油，回到车辙后再加速。路线约 2.4 公里，为虚构场景，海拔和距离仅用于游戏。
 
 ## 开始骑行
 
@@ -51,10 +51,13 @@
 | --- | --- | --- | --- | --- |
 | [升仕 368G](https://zontessg.com/model/368g/) | 钢琴黑 | 单缸，CVT | 1,560 mm | 110/70-17 / 150/70-14 |
 | [铃木 GSX-8S](https://www.globalsuzuki.com/motorcycle/smgs/products/2024gsx-8s/) | 珍珠宇宙蓝 | 并列双缸，模拟六挡自动换挡 | 1,465 mm | 120/70-17 / 180/55-17 |
+| [升仕 175V](https://www.tieqiwang.com/models/3034.html) | [星空灰](https://www.ithome.com/0/981/455.htm) | 单缸，CVT | 1,375 mm | 110/70-14 / 130/70-13 |
 
 ![铃木 GSX-8S 与红蚂蚁头盔](gsx8s.jpg)
 
-两款车的骑手均采用 [SHOEI Z-8](https://www.shoei.com/products/helmet/fullface/z-8/index.html) 红蚂蚁风格全盔和 Alpinestars 黑白红骑行服。车辆、装备及声效均由代码生成，属于非官方风格化改编。加速和换挡按游戏路线调校，低速后移用于挪车。
+![星空灰升仕 175V](175v.jpg)
+
+三款车的骑手均采用 [SHOEI Z-8](https://www.shoei.com/products/helmet/fullface/z-8/index.html) 红蚂蚁风格全盔和 Alpinestars 黑白红骑行服。车辆、装备及声效均由代码生成，属于非官方风格化改编。加速和换挡按游戏路线调校，低速后移用于挪车。
 
 起步前可以拖动画面环视，起步后镜头自动跟随。骑手视角可看到实时仪表与左右后视镜。车身按车速与转弯角速度向弯内倾斜，停车后骑手放下左脚。
 
@@ -63,7 +66,7 @@
 
 运行 `npm run build -- --web` 生成 `dist/`。把其中的 `index.html` 和 `assets/` 一起放入静态站点子目录，入口使用相对路径。
 
-路线以米为单位，`s = -z`，右侧为世界坐标 +X，湖面高度为 0。`route.js` 定义路程和中心线，`terrain.js` 中 `heightAt(x,z)` 是地面高度的统一入口。加长路线时，同时检查地貌覆盖、地标与终点位置、远景接缝及导航里程。车型参数见 `bike.js`，共用几何组件见 `bike-parts.js`，铃木车身与骑手分别在 `suzuki.js` 和 `rider.js`。车辆、驾驶与声音、相机、仪表分别在 `vehicle.js`、`drive.js`、`main.js` 与 `ui.js`。
+路线以米为单位，`s = -z`，右侧为世界坐标 +X，湖面高度为 0。`route.js` 定义路程和中心线，`terrain.js` 中 `heightAt(x,z)` 是地面高度的统一入口。加长路线时，同时检查地貌覆盖、地标与终点位置、远景接缝及导航里程。车型参数见 `bike.js`，共用几何组件见 `bike-parts.js`，GSX-8S 和 175V 的车身分别在 `suzuki.js` 和 `zontes175v.js`，骑手在 `rider.js`。车辆、驾驶与声音、相机、仪表分别在 `vehicle.js`、`drive.js`、`main.js` 与 `ui.js`。
 
 ## 素材来源
 - [Everestpanoram.jpg](https://commons.wikimedia.org/wiki/File:Everestpanoram.jpg)，W. Mason Fuller，公有领域。

@@ -632,13 +632,24 @@ kbd {
 @media (min-width: 1041px) {
   #ui:has(#start-bikes:not([hidden])) .pad-toast { top: calc(var(--pad-top) + 60px); }
 }
-@media (max-width: 980px) {
+@media (max-width: 1100px) {
   #start-bikes { left: auto; right: calc(var(--pad-x) + 156px); transform: none; }
   .bike-picker { font-size: 12px; }
   .bike-picker button { padding-inline: 10px; }
 }
-@media (max-width: 800px) {
+@media (max-width: 980px) {
   .bike-picker > span { display: none; }
+  .bike-picker button { padding-inline: 8px; gap: 5px; }
+}
+@media (max-width: 380px), (orientation: landscape) and (max-width: 690px) {
+  .bike-picker button { padding-inline: 5px; gap: 4px; }
+  .bike-picker button::before { width: 9px; height: 9px; }
+}
+@media (max-width: 350px) {
+  .bike-picker { font-size: 11px; }
+  .pause { padding-inline: 12px; }
+}
+@media (max-width: 800px) {
   #start-bikes { top: calc(var(--pad-top) + 63px); left: 50%; right: auto; transform: translateX(-50%); }
   #ui:has(#start-bikes:not([hidden])) .keys { top: calc(var(--pad-top) + 119px); }
 }
@@ -664,6 +675,6 @@ kbd {
     font-size: 10px;
   }
 }
-@media (min-width: 801px) and (max-width: 850px) {
+@media (min-width: 801px) and (max-width: 910px) {
   .brand .rule, .brand .altitude { display: none; }
 }

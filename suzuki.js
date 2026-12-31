@@ -5,7 +5,7 @@ import { Batch, box, cyl, disc, ring, lettering, pipe, place, rbox, rod, shell, 
 export function buildSuzuki(body, fork, rear, m, bike) {
   const b = new Batch();
   const axle = bike.wheelbase / 2;
-  const y = bike.rearRadius;
+  const y = bike.rear.radius;
 
   // 倒立前叉、双碟卡钳和短前挡泥板
   for (const s of sides) {

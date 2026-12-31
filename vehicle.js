@@ -3,6 +3,7 @@ import { gearFor } from './bike.js';
 import * as THREE from 'three';
 import { Batch, box, cyl, disc, ring, group, lettering, makeCanvas, canvasTexture, pipe, place, rbox, rod, shell, sides, sphere, strip } from './bike-parts.js';
 import { buildRider } from './rider.js';
+import { build175V } from './zontes175v.js';
 import { buildSuzuki } from './suzuki.js';
 const PI = Math.PI;
 
@@ -64,20 +65,20 @@ function materials() {
 
 function makeWheel(parent, front, m, bike) {
   const street = bike.id === 'gsx8s';
-  const radius = front ? bike.frontRadius : bike.rearRadius;
-  const section = street ? (front ? 0.06 : 0.09) : (front ? 0.055 : 0.075);
-  const rim = front || street ? 0.216 : 0.178;
+  const roadTyre = bike.id !== '368g';
+  const { radius, width, rim } = front ? bike.front : bike.rear;
+  const section = width / 2;
   const rimMat = street ? m.paint : m.trim;
   const wheel = group(parent, front ? 'frontWheel' : 'rearWheel');
   const b = new Batch();
-  // 胎宽和胎壁高度独立，防止宽胎遮住轮圈。街胎有弧形排水槽，踏板车使用块状胎纹。
-  const outer = radius - (street ? 0 : 0.004);
+  // 胎宽和胎壁高度独立，防止宽胎遮住轮圈。街胎有弧形排水槽，368G 使用块状胎纹。
+  const outer = radius - (roadTyre ? 0 : 0.004);
   const wall = (outer - rim + 0.012) / 2;
   b.add(m.black, ring(outer - wall, wall).scale(section / wall, 1, 1));
-  for (let i = 0; i < (street ? 24 : 48); i++) {
+  for (let i = 0; i < (roadTyre ? 24 : 48); i++) {
     for (const side of sides) {
-      const a = (i + (side > 0 ? 0.36 : 0)) * PI / (street ? 12 : 24);
-      if (street) {
+      const a = (i + (side > 0 ? 0.36 : 0)) * PI / (roadTyre ? 12 : 24);
+      if (roadTyre) {
         const groove = [[0.11, 0], [0.5, 0.024], [0.86, 0.033]].map(([u, z]) =>
           [side * section * u, outer - wall * (1 - Math.sqrt(1 - u * u)) - z * z / (2 * outer), z]);
         b.add(m.trim, pipe(groove, 0.0019, 4, 4).rotateX(a));
@@ -93,12 +94,12 @@ function makeWheel(parent, front, m, bike) {
     const x = side * section * 0.7;
     b.add(rimMat, ring(rim, 0.011, x));
     b.add(m.alloy, ring(rim + 0.005, 0.003, x + side * 0.01));
-    if (street) {
+    if (roadTyre) {
       // 五对分叉铸铝轮辐。
       for (let i = 0; i < 5; i++) {
         const a = 2 * PI * i / 5;
-        b.add(m.paint, rod([side * 0.016, 0.031, 0], [side * 0.012, 0.12, 0], 0.016).rotateX(a));
-        b.add(m.paint, rod([side * 0.012, 0.1, 0], [x * 0.58, 0.21, side * 0.05], 0.011).rotateX(a));
+        b.add(rimMat, rod([side * 0.016, 0.031, 0], [side * 0.012, 0.12, 0], 0.016).rotateX(a));
+        b.add(rimMat, rod([side * 0.012, 0.1, 0], [x * 0.58, rim * 0.97, side * rim * 0.23], 0.011).rotateX(a));
       }
       continue;
     }
@@ -109,7 +110,7 @@ function makeWheel(parent, front, m, bike) {
         [side * 0.056, 0.041 * Math.sin(h), 0.041 * Math.cos(h)], 0.0023, 5));
     }
   }
-  const rotor = front ? (street ? 0.155 : 0.147) : 0.117;
+  const rotor = Math.min(rim * 0.74, front ? (street ? 0.155 : 0.147) : 0.117);
   const offsets = front ? (street ? [-0.071, 0.071] : [-0.071]) : [0.084];
   for (const x of offsets) {
     b.add(m.steel, new THREE.RingGeometry(rotor - 0.034, rotor, 64).rotateY(PI / 2).translate(x, 0, 0));
@@ -150,7 +151,7 @@ function buildChassis(body, fork, m, bike) {
   for (const s of sides) {
     const x = s * 0.126;
     b.add(m.alloy, rod([x, 0.29, 0.26], [x, 0.28, axle], 0.044));
-    b.add(m.steel, disc(0.025, 0.038, s * 0.152).translate(0, bike.rearRadius, axle));
+    b.add(m.steel, disc(0.025, 0.038, s * 0.152).translate(0, bike.rear.radius, axle));
     b.add(m.trim, rod([x, 0.32, 0.765], [x, 0.718, 0.651], 0.022));
     const spring = [];
     for (let i = 0; i <= 90; i++) {
@@ -292,6 +293,10 @@ function buildDisplay(body, m, bike) {
     dash.scale.setScalar(0.72);
     dash.position.set(0, 1.053, -0.545);
     dash.rotation.x = -0.64;
+  } else if (bike.id === '175v') {
+    dash.scale.setScalar(0.61);
+    dash.position.set(0, 1.047, -0.504);
+    dash.rotation.x = -0.59;
   }
   const b = new Batch();
   b.add(m.black, rbox(0.237, 0.143, 0.035, 0.014));
@@ -342,7 +347,7 @@ function buildDisplay(body, m, bike) {
   };
 }
 
-function buildBars(bars, m, mirrorMat, street) {
+function buildBars(bars, m, mirrorMat, handGuards) {
   const b = new Batch(), mirrors = [];
   b.add(m.trim, place(cyl(0.041, 0.048, 0.15), 0, -0.074, 0));
   b.add(m.alloy, rbox(0.149, 0.036, 0.076, 0.009));
@@ -354,7 +359,7 @@ function buildBars(bars, m, mirrorMat, street) {
     for (let i = 0; i < 3; i++) b.add(i === 1 && s > 0 ? m.red : m.alloy, place(rbox(0.029, 0.012, 0.012), s * 0.23, 0.093 - i * 0.016, 0.086));
     b.add(m.black, disc(0.023, 0.135, x).translate(0, 0.074, 0.067));
     b.add(m.steel, rod([s * 0.211, 0.075, 0.023], [s * 0.384, 0.073, 0.003], 0.007));
-    if (!street) {
+    if (handGuards) {
       b.add(m.trim, pipe([[s * 0.191, 0.073, 0.038], [s * 0.267, 0.073, -0.05], [s * 0.423, 0.074, -0.049], [s * 0.413, 0.074, 0.076], [x, 0.074, 0.076]], 0.013, 6));
       b.add(m.paint, place(rbox(0.211, 0.094, 0.058), s * 0.328, 0.086, -0.045, 0.15, -s * 0.12, s * 0.086));
       b.add(m.alloy, place(rbox(0.163, 0.015, 0.061), s * 0.329, 0.087, -0.046, 0.15, -s * 0.12, s * 0.086));
@@ -378,6 +383,7 @@ function buildBars(bars, m, mirrorMat, street) {
 
 export function createVehicle(environment, bike) {
   const street = bike.id === 'gsx8s';
+  const compact = bike.id === '175v';
   const axle = bike.wheelbase / 2;
   const root = new THREE.Group();
   root.name = bike.brand + ' ' + bike.model;
@@ -388,14 +394,20 @@ export function createVehicle(environment, bike) {
     m.paint.name = 'pearlCosmicBlue';
     m.paint.color.setHex(0x0389ea);
     m.paint.metalness = 0.25;
+  } else if (compact) {
+    m.paint.name = 'starryGrey';
+    m.paint.color.set(bike.swatch);
+    m.paint.roughness = 0.31;
+    m.paint.clearcoatRoughness = 0.16;
   }
   // 漆面与镜片单独调反射强度，保持地形照明不变。
   for (const mat of [m.paint, m.lens, m.steel, m.alloy]) mat.envMap = environment;
-  const fork = group(root, 'steering', 0, bike.frontRadius, -axle);
+  const fork = group(root, 'steering', 0, bike.front.radius, -axle);
   const front = makeWheel(fork, true, m, bike);
   const rear = makeWheel(root, false, m, bike);
-  rear.position.set(0, bike.rearRadius, axle);
+  rear.position.set(0, bike.rear.radius, axle);
   if (street) buildSuzuki(body, fork, rear, m, bike);
+  else if (compact) build175V(body, fork, m, bike);
   else {
     buildChassis(body, fork, m, bike);
     buildFairing(body, m);
@@ -403,9 +415,11 @@ export function createVehicle(environment, bike) {
   positionLights(body, m);
   const bars = group(body, 'bars', 0, 1.055, -0.389);
   if (street) bars.position.set(0, 0.962, -0.399);
+  if (compact) bars.position.set(0, 0.962, -0.341);
   const display = buildDisplay(body, m, bike);
-  const rider = buildRider(body, bars, m, street);
+  const rider = buildRider(body, bars, m, bike);
   const eye = street ? new THREE.Vector3(0, 1.48, 0.074) : new THREE.Vector3(0, 1.526, 0.137);
+  if (compact) eye.set(0, 1.484, 0.122);
   let cockpitState = false;
 
   function update(drive, cockpit) {
@@ -431,7 +445,7 @@ export function createVehicle(environment, bike) {
   const mirrorMat = new THREE.MeshBasicMaterial({ map: mirrorTarget.texture, color: 0xe4ebef, fog: false, toneMapped: false });
   mirrorMat.name = 'liveMirror';
 
-  const liveMirrors = buildBars(bars, m, mirrorMat, street);
+  const liveMirrors = buildBars(bars, m, mirrorMat, bike.id === '368g');
   let mirrorValid = false, mirrorDue = 0;
   const setLive = (on) => { for (const m of liveMirrors) m.visible = on; };
   /** 瞬移 / 重开后调用：下一次 renderMirrors 立即刷新 */

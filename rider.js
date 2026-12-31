@@ -87,11 +87,14 @@ function buildHelmet(torso, m) {
 }
 
 // 肘、膝连接两段带护具的衣袖和裤腿，手套随车把，低速时左脚落地。
-export function buildRider(body, bars, m, street) {
+export function buildRider(body, bars, m, bike) {
+  const street = bike.id === 'gsx8s';
+  const compact = bike.id === '175v';
   const rider = group(body, 'rider');
   const b = new Batch();
   const torso = group(rider, 'jacket', 0, 0.892, 0.241);
   if (street) torso.position.set(0, 0.906, 0.186);
+  if (compact) torso.position.set(0, 0.861, 0.186);
   const jacket = shell([[-0.075, -0.11, 0.136, 0.159], [0.003, -0.134, 0.147, 0.18],
     [0.141, -0.109, 0.132, 0.147], [0.296, -0.132, 0.14, 0.178],
     [0.397, -0.124, 0.119, 0.21], [0.451, -0.089, 0.085, 0.176], [0.465, -0.076, 0.069, 0.098]]);
@@ -182,6 +185,9 @@ export function buildRider(body, bars, m, street) {
       if (street) {
         knee.set(s * (0.204 + 0.063 * f), 0.614 - f * 0.115, -0.071 + f * 0.132);
         boot.position.set(s * (0.194 + f * 0.13), 0.414 - f * 0.324, 0.216 - f * 0.054);
+      } else if (compact) {
+        knee.set(s * (0.174 + 0.096 * f), 0.665 - f * 0.187, -0.133 + f * 0.163);
+        boot.position.set(s * (0.157 + 0.16 * f), 0.376 - f * 0.286, -0.059 + f * 0.197);
       } else {
         knee.set(s * (0.191 + f * 0.087), 0.712 - f * 0.218, -0.103 + f * 0.155);
         boot.position.set(s * (0.189 + f * 0.16), 0.428 - f * 0.338, -0.049 + f * 0.211);
@@ -191,10 +197,11 @@ export function buildRider(body, bars, m, street) {
       shin(knee, boot.position, !cockpit);
     };
   });
+  const posture = street ? -0.36 : compact ? -0.16 : -0.227;
   return ({ speed, steer, lean }, cockpit) => {
     rider.visible = !cockpit;
     const down = 1 - THREE.MathUtils.smoothstep(speed, 0.35, 2.3);
-    torso.rotation.set((street ? -0.36 : -0.227) - Math.min(0.142, Math.abs(speed) * 0.005), 0, lean.roll * 0.08);
+    torso.rotation.set(posture - Math.min(0.142, Math.abs(speed) * 0.005), 0, lean.roll * 0.08);
     helmet.rotation.set(-torso.rotation.x - 0.06, -steer * 0.23, -lean.roll * 0.34);
     for (const move of limbs) move(down, cockpit);
   };
