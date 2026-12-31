@@ -678,3 +678,48 @@ kbd {
 @media (min-width: 801px) and (max-width: 910px) {
   .brand .rule, .brand .altitude { display: none; }
 }
+
+/* 湖中显示浮车方位，点箭头转向，回岸是独立按钮。 */
+#lake-hud {
+  position: absolute;
+  top: calc(var(--pad-top) + 65px);
+  left: 50%;
+  transform: translateX(-50%);
+  text-align: center;
+  white-space: nowrap;
+  font-size: 13px;
+}
+.lake-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 4px 4px 15px;
+  background: rgba(5, 29, 39, .84);
+  border: 1px solid #adf3ff66;
+  border-radius: 28px;
+  font-variant-numeric: tabular-nums;
+}
+.lake-bar button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 12px;
+  height: 36px;
+  border-radius: 20px;
+  background: #bcf4ff26;
+}
+#bike-bearing { margin-left: -11px; width: 36px; padding: 0; }
+#bike-bearing svg { width: 19px; height: 19px; fill: #80e9ed; stroke: none; }
+#lake-hint { margin-top: 7px; font-weight: 600; text-shadow: 0 1px 4px #000, 0 0 8px #052129; }
+.is-swimming :is(.gauge, .route, .hand, .keys) { visibility: hidden; }
+.is-pad .lake-bar .for-pad { display: inline-grid; }
+.is-pad .lake-bar .for-keys { display: none; }
+@media (min-width: 940px) {
+  #lake-hud { top: var(--pad-top); }
+}
+@media (orientation: landscape) and (max-height: 520px) {
+  #lake-hud { top: var(--pad-top); }
+  #ui:has(#lake-hud:not([hidden])) .brand :is(.altitude, .rule, .logo) { display: none; }
+  #lake-hint { font-size: 11px; }
+}

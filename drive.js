@@ -8,10 +8,12 @@ import * as THREE from 'three';
 import { roadX, roadY, LENGTH } from './route.js';
 import { heightAt } from './terrain.js';
 
+import { LAKE_LIMIT, depthAt, fallIn, swim, shoreX, createWake } from './lake.js';
 import { engineRpm } from './bike.js';
 
 const ROAD_HALF = 3.8;
-const BOUND_LAT = 11;
+const MOUNTAIN_LIMIT = 11;
+const DEEP_WATER = 0.82;
 const S_MIN = -8, S_MAX = LENGTH + 6;
 const V_MAX = 31.2;                     // ~110 km/h
 const V_OFF = 12;                       // shoulder cruising limit
@@ -45,6 +47,8 @@ export function createDrive(scene, vehicle, obstacles = []) {
   const euler = new THREE.Euler(0, 0, 0, 'YXZ');
 
   const dust = createDust(scene);
+  const wake = createWake(scene);
+  const water = { depth: 0, swimmer: null, returning: false };
   const shadow = createContactShadow(scene, bike.wheelbase);
   const audio = createAudio();
   let debugGroup = null, debugCar = null, debugOn = false;
@@ -128,10 +132,10 @@ export function createDrive(scene, vehicle, obstacles = []) {
     if (s < S_MIN) { z = -S_MIN; removeVelocity(0, 1, 0); }
     else if (s > S_MAX) { z = -S_MAX; removeVelocity(0, -1, 0); }
     const center = roadX(-z), off = x - center;
-    if (Math.abs(off) > BOUND_LAT) {
+    if (off < -MOUNTAIN_LIMIT || off > LAKE_LIMIT) {
       const side = Math.sign(off), m = roadSlope(-z), len = Math.hypot(1, m);
-      x = center + side * BOUND_LAT;
-      // outward normal of the boundary curve x = roadX(-z) ± 11
+      x = center + (side < 0 ? -MOUNTAIN_LIMIT : LAKE_LIMIT);
+      // outward normal of the boundary curve x = roadX(-z)
       removeVelocity(side / len, side * m / len, 0);
       // soft guard: ease the nose back toward the road direction
       const err = wrap(roadHeading(-z) - h);
@@ -146,6 +150,22 @@ export function createDrive(scene, vehicle, obstacles = []) {
     const back = input.back ? 1 : clamp(input.brake || 0, 0, 1);
     const hand = !!input.hand;
     const want = clamp((input.right ? 1 : 0) - (input.left ? 1 : 0) + (input.steer || 0), -1, 1);
+    if (water.swimmer) {
+      const w = water.swimmer;
+      const drift = 4.8 * (Math.exp(-2 * w.age) - Math.exp(-2 * (w.age + dt)));
+      x += w.driftX * drift;
+      z = clamp(z + w.driftZ * drift, -S_MAX, -S_MIN);
+      water.depth = depthAt(x, z);
+      swim(w, dt, gas, back, want, -S_MAX, -S_MIN);
+      w.distance = Math.hypot(x - w.x, z - w.z);
+      w.bearing = wrap(Math.atan2(x - w.x, w.z - z) - w.yaw);
+      if (w.age > 1.15 && w.distance < 1.45) {
+        water.swimmer = null;
+        water.returning = true;
+        h = -Math.PI / 2; // 朝向近岸，直到轮胎回到干地前不再落水。
+      }
+      return;
+    }
     let v = drive.speed;
 
     // steering: quick turn-in, quicker self-centre and counter-steer
@@ -178,8 +198,10 @@ export function createDrive(scene, vehicle, obstacles = []) {
     const b = basis(h);
     const w = bike.wheelbase / 2;
     const grade = (ground(x + b.fx * w, z + b.fz * w) - ground(x - b.fx * w, z - b.fz * w)) / bike.wheelbase;
+    const wet = smooth(0, 0.55, water.depth);
+    resist += wet * (0.32 * Math.abs(v) + 2.3 * Math.max(0, Math.abs(v) - 5));
     const moving = target !== 0 || Math.abs(v) > 0.35;
-    if (moving) a -= clamp(grade, -0.3, 0.3) * 3.2;
+    if (moving) a -= clamp(grade, -0.3, 0.3) * 3.2 * (1 - wet);
 
     const prev = v;
     v += a * dt;
@@ -230,6 +252,14 @@ export function createDrive(scene, vehicle, obstacles = []) {
       if (impact > before) hit = true;
     }
 
+    water.depth = depthAt(x, z);
+    if (water.depth === 0) water.returning = false;
+    if (water.depth >= DEEP_WATER && !water.returning) {
+      water.swimmer = fallIn(x, z, h, drive.speed, -S_MAX, -S_MIN);
+      stopMotion();
+      return;
+    }
+
     // body springs
     const accel = clamp((drive.speed - prev) / dt, -14, 9);
     const rough = smooth(0.5, 14, Math.abs(drive.speed)) * (0.12 + offAmt);
@@ -263,8 +293,14 @@ export function createDrive(scene, vehicle, obstacles = []) {
     const pitch = Math.atan((front - rear) / bike.wheelbase);
     // 两轮共用地面中心线，倾斜时补偿圆胎肩的接地点高度。
     const lift = 0.065 * (1 - Math.cos(spring.roll));
-    car.position.set(x, (front + rear) / 2 + lift, z);
-    car.quaternion.setFromEuler(euler.set(pitch, -h, spring.roll));
+    const floating = water.swimmer || water.returning;
+    const buoyancy = floating ? smooth(0.2, 0.49, water.depth) *
+      (water.swimmer ? smooth(0, 0.62, water.swimmer.age) : 1) : 0;
+    const bob = -0.29 + 0.036 * Math.sin(time * 2.7);
+    const roll = water.swimmer ? 0.24 + 0.07 * Math.sin(time * 2) : 0.04 * Math.sin(time * 2);
+    car.position.set(x, lerp((front + rear) / 2 + lift, bob, buoyancy), z);
+    car.quaternion.setFromEuler(euler.set(lerp(pitch, 0.04 * Math.cos(time * 2.2), buoyancy),
+      -h, lerp(spring.roll, roll, buoyancy)));
     const body = car.userData.body;
     if (body) {
       body.position.y = clamp(spring.heave, -0.025, 0.025);
@@ -286,24 +322,36 @@ export function createDrive(scene, vehicle, obstacles = []) {
     drive.wheelSpin = (drive.wheelSpin + drive.speed * dt / bike.rear.radius) % (Math.PI * 2);
     const slip = Math.max(Math.abs(vLat), input.hand && Math.abs(drive.speed) > 2 ? 3 : 0);
     const launch = (input.gas || input.throttle > 0) && drive.speed >= 0 && drive.speed < 7 ? Math.max(0, throttle) * (1 - drive.speed / 7) : 0;
-    dust.emit(dt, { x, z, wheelbase: bike.wheelbase, b: basis(h), speed: drive.speed, vLat, slip, off: offAmt, launch });
+    wake.update(time, car, water, drive.speed);
+    if (!water.depth) dust.emit(dt, { x, z, wheelbase: bike.wheelbase, b: basis(h), speed: drive.speed, vLat, slip, off: offAmt, launch });
     dust.update(dt);
-    shadow.update(x, z, basis(h), bike.wheelbase);
+    shadow.update(x, z, basis(h), bike.wheelbase, false, water.depth);
     const load = drive.brake ? 0 : Math.max(0, throttle);
     drive.rpm = damp(drive.rpm, engineRpm(bike, drive.speed, load), bike.shiftKmh ? 12 : 6, dt);
-    audio.update(dt, { speed: drive.speed, rpm: drive.rpm, cylinders: bike.cylinders, load, off: offAmt, slip });
+    audio.update(dt, { speed: drive.speed, rpm: drive.rpm, cylinders: bike.cylinders, load, off: offAmt, slip, water });
     updateDebug();
   }
 
-  function reset(s = 0) {
-    s = clamp(Number.isFinite(s) ? s : 0, S_MIN, S_MAX);
-    x = roadX(s); z = -s; h = roadHeading(s);
+  function stopMotion() {
     vLat = yawRate = throttle = freeTime = offAmt = impact = 0;
     wasHit = false;
     for (const k in spring) spring[k] = 0;
     drive.speed = drive.steer = drive.wheelAngle = drive.wheelSpin = drive.frontSpin = 0;
     drive.rpm = bike.idle;
-    drive.brake = drive.offroad = false;
+    drive.brake = false;
+  }
+
+  function reset(s = 0, ashore = false) {
+    s = clamp(Number.isFinite(s) ? s : 0, S_MIN, S_MAX);
+    x = ashore ? shoreX(s, obstacles) : roadX(s);
+    z = -s;
+    h = ashore ? -Math.PI / 2 : roadHeading(s);
+    stopMotion();
+    water.depth = 0;
+    water.swimmer = null;
+    water.returning = false;
+    drive.offroad = ashore;
+    wake.clear();
     dust.clear();
     indexObstacles();
     pose();
@@ -337,7 +385,7 @@ export function createDrive(scene, vehicle, obstacles = []) {
     const edges = [], limits = [];
     for (let s = S_MIN; s < S_MAX; s += 4) {
       const s1 = Math.min(S_MAX, s + 4);
-      for (const [off, out] of [[-ROAD_HALF, edges], [ROAD_HALF, edges], [-BOUND_LAT, limits], [BOUND_LAT, limits]]) {
+      for (const [off, out] of [[-ROAD_HALF, edges], [ROAD_HALF, edges], [-MOUNTAIN_LIMIT, limits], [LAKE_LIMIT, limits]]) {
         const ax = roadX(s) + off, bx = roadX(s1) + off;
         out.push(ax, ground(ax, -s) + 0.12, -s, bx, ground(bx, -s1) + 0.12, -s1);
       }
@@ -360,7 +408,7 @@ export function createDrive(scene, vehicle, obstacles = []) {
   }
 
   const drive = {
-    speed: 0, steer: 0, brake: false, s: 0, offroad: false,
+    speed: 0, steer: 0, brake: false, s: 0, offroad: false, water,
     // extras for the main program's wheel models (radians)
     wheelAngle: 0,   // front wheel, positive = right -> wheel.rotation.y = -wheelAngle
     frontSpin: 0, wheelSpin: 0,    // rolling angle, positive = forward -> wheel.rotation.x = -wheelSpin
@@ -371,8 +419,11 @@ export function createDrive(scene, vehicle, obstacles = []) {
       bike = next.bike;
       drive.rpm = engineRpm(bike, drive.speed, drive.brake ? 0 : Math.max(0, throttle));
       pose();
-      shadow.update(x, z, basis(h), bike.wheelbase, true);
+      shadow.update(x, z, basis(h), bike.wheelbase, true, water.depth);
       updateDebug();
+    },
+    recover() {
+      reset(clamp(drive.s, 0, LENGTH), water.depth > 0);
     },
     reset,
     step,
@@ -428,7 +479,10 @@ function createContactShadow(scene, baseWheelbase) {
   scene.add(mesh);
   let lastKey = '';
   return {
-    update(x, z, b, wheelbase, force) {
+    update(x, z, b, wheelbase, force, depth = 0) {
+      mesh.visible = depth < 0.24;
+      if (!mesh.visible) return;
+      mat.opacity = 1 - smooth(0, 0.24, depth);
       const key = `${x.toFixed(3)},${z.toFixed(3)},${b.fx.toFixed(3)},${b.fz.toFixed(3)}`;
       if (!force && key === lastKey) return;
       lastKey = key;
@@ -672,6 +726,7 @@ function createAudio() {
       master, engFilter, engGain, osc, white,
       road: loop(white, 'bandpass', 650, 0.6),
       stones: loop(stones, 'highpass', 900, 0.5),
+      lake: loop(brown, 'bandpass', 1200, 0.44),
       wind: loop(brown, 'bandpass', 380, 0.55),
       hiss: loop(white, 'bandpass', 1500, 1.8),
     };
@@ -704,8 +759,11 @@ function createAudio() {
       const f = rpm * s.cylinders / 120; // 四冲程平均点火频率
       for (const { o, ratio } of n.osc) to(o.frequency, f * ratio, 0.025);
       to(n.engFilter.frequency, 160 + rpm * 0.075 + load * 290);
-      to(n.engGain.gain, 0.085 + load * 0.09 + rpm * 0.000007, 0.04);
-      const roll = smooth(0.3, 24, av);
+      const w = s.water.swimmer;
+      const surge = w ? Math.exp(-3 * w.age) + Math.abs(w.speed) * (0.13 + 0.07 * Math.sin(w.stroke)) : av * 0.075;
+      to(n.lake.g.gain, smooth(0, 0.18, s.water.depth) * Math.min(1.3, 0.07 + surge));
+      to(n.engGain.gain, w ? 0 : 0.085 + load * 0.09 + rpm * 0.000007, 0.04);
+      const roll = s.water.depth ? 0 : smooth(0.3, 24, av);
       to(n.road.g.gain, roll * (0.11 + s.off * 0.14));
       to(n.road.f.frequency, 420 + av * 18 - s.off * 150);
       to(n.stones.g.gain, roll * (0.22 + s.off * 0.55));

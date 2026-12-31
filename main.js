@@ -133,7 +133,7 @@ document.addEventListener('visibilitychange', () => {
 function lookBy(yaw, pitch) {
   view.yaw = wrapAngle(view.yaw + yaw);
   view.pitch += pitch;
-  if (state.cockpit) {
+  if (inCockpit()) {
     view.yaw = clamp(view.yaw, -2.2, 2.2);
     view.pitch = clamp(view.pitch, -0.5, 0.4);
   } else {
@@ -165,7 +165,7 @@ canvas.addEventListener('pointercancel', endDrag);
 canvas.addEventListener('lostpointercapture', endDrag);
 canvas.addEventListener('wheel', (e) => {
   e.preventDefault();
-  if (state.cockpit) return;
+  if (inCockpit()) return;
   const pixels = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1);
   view.zoom = clamp(view.zoom * Math.exp(pixels * 0.001), 0.56, 1.9);
 }, { passive: false });
@@ -215,7 +215,7 @@ function selectBike(bike) {
   scene.add(vehicle.root);
   drive.setVehicle(vehicle);
   vehicle.invalidateMirrors();
-  vehicle.update(drive, state.cockpit);
+  vehicle.update(drive, inCockpit());
   updateCamera(0);
   land.update(0, camera);
   followSun();
@@ -233,10 +233,15 @@ function action(name, id) {
       selectBike(bikes[(bikes.indexOf(vehicle.bike) + 1) % bikes.length]);
       break;
     case 'camera':
-      state.cockpit = !state.cockpit;
+      if (drive.water.swimmer) {
+        const w = drive.water.swimmer;
+        w.yaw += w.bearing;
+        w.bearing = 0;
+        view.heading = w.yaw;
+      } else state.cockpit = !state.cockpit;
       view.intro = view.yaw = view.pitch = 0;
       applyLens();
-      vehicle.update(drive, state.cockpit);
+      vehicle.update(drive, inCockpit());
       updateCamera(0);
       land.update(0, camera);
       break;
@@ -251,7 +256,7 @@ function action(name, id) {
       break;
     case 'reset':
       if (state.finished) return;
-      drive.reset(clamp(drive.s, 0, LENGTH));
+      drive.recover();
       settle();
       break;
     case 'restart':
@@ -282,11 +287,12 @@ function restart(s) {
   drive.finished = false;
   drive.reset(s);
   syncSound();
-  settle(s === 0 && !state.cockpit);
+  settle(s === 0 && !inCockpit());
 }
 
 /** 瞬移后让模型、相机、地形与阴影立即到位，不带阻尼残留。 */
 function settle(intro = false) {
+  applyLens();
   // 起点先展示左后侧，起步后平滑回到跟随视角。
   view.intro = intro ? 1 : 0;
   view.yaw = intro ? -0.73 : 0;
@@ -294,7 +300,7 @@ function settle(intro = false) {
   view.idle = 10;
   view.heading = carHeading();
   view.pivotY = vehicle.root.position.y + PIVOT_HEIGHT;
-  vehicle.update(drive, state.cockpit);
+  vehicle.update(drive, inCockpit());
   vehicle.invalidateMirrors();
   updateCamera(0);
   land.update(0, camera);
@@ -323,27 +329,39 @@ function computeFraming(aspect) {
   framing.introDistance = 3.56 + narrow * 0.97;
 }
 
+function inCockpit() {
+  return state.cockpit && !drive.water.swimmer;
+}
+
 function applyLens() {
-  camera.fov = state.cockpit ? COCKPIT_FOV : framing.fov;
-  camera.near = state.cockpit ? COCKPIT_NEAR : CHASE_NEAR;
+  camera.fov = inCockpit() ? COCKPIT_FOV : framing.fov;
+  camera.near = inCockpit() ? COCKPIT_NEAR : CHASE_NEAR;
   camera.updateProjectionMatrix();
 }
 
 function updateCamera(dt) {
   const car = vehicle.root;
+  const w = drive.water.swimmer;
   if (drag.id === null && !state.paused) {
     view.idle += dt;
-    if (view.idle > 1.2 && (state.started || state.cockpit)) {
+    if (view.idle > 1.2 && (state.started || inCockpit())) {
       view.yaw = approach(view.yaw, 0, 2.4, dt);
       view.pitch = approach(view.pitch, 0, 2.4, dt);
     }
   }
   if (state.started) view.intro = approach(view.intro, 0, 2.4, dt);
-  view.heading = wrapAngle(view.heading + wrapAngle(carHeading() - view.heading) * (1 - Math.exp(-5 * dt)));
+  view.heading = wrapAngle(view.heading + wrapAngle((w ? w.yaw : carHeading()) - view.heading) * (1 - Math.exp(-(w ? 9 : 5) * dt)));
   view.pivotY = approach(view.pivotY, car.position.y + PIVOT_HEIGHT, 9, dt);
   view.lag = approach(view.lag, clamp(drive.speed * 0.03, -0.3, 0.9), 2.5, dt);
 
-  if (state.cockpit) {
+  if (w) {
+    const yaw = view.yaw - view.heading;
+    const tilt = Math.min(0.1, view.pitch) - 0.305;
+    offset.set(0, 0, 4.25 * view.zoom).applyEuler(lookEuler.set(tilt - 0.11, yaw, 0, 'YXZ'));
+    camera.position.set(w.x, 0.12, w.z).add(offset);
+    camera.position.y = Math.max(camera.position.y, 0.7, heightAt(camera.position.x, camera.position.z) + 0.6);
+    camera.rotation.set(tilt, yaw, 0, 'YXZ');
+  } else if (inCockpit()) {
     car.updateWorldMatrix(true, false);
     camera.position.copy(vehicle.eye).applyMatrix4(car.matrixWorld);
     // 骑手头部抵消部分压弯角，避免地平线随车身大幅倾斜。
@@ -357,7 +375,7 @@ function updateCamera(dt) {
     offset.applyEuler(lookEuler.set(view.pitch, yaw, 0, 'YXZ'));
     camera.position.set(car.position.x, view.pivotY, car.position.z).add(offset);
     let tilt = view.pitch - THREE.MathUtils.lerp(framing.pitch, 0.128, view.intro);
-    const floor = heightAt(camera.position.x, camera.position.z) + 0.9;
+    const floor = Math.max(0, heightAt(camera.position.x, camera.position.z)) + 0.9;
     if (camera.position.y < floor) {
       tilt -= Math.atan2(floor - camera.position.y, Math.max(1, Math.hypot(offset.x, offset.z)));
       camera.position.y = floor;
@@ -460,17 +478,25 @@ function followSun() {
 function simulate(dt, controls) {
   const running = !state.paused;
   if (running) {
+    const swimming = !!drive.water.swimmer;
     drive.step(dt, state.finished ? STOP_INPUT : controls);
+    if (swimming !== !!drive.water.swimmer) {
+      // 落水自动切跟随，重新上车恢复原视角，镜头始终朝向当前前进方向。
+      view.heading = drive.water.swimmer?.yaw ?? carHeading();
+      view.intro = view.yaw = view.pitch = view.lag = 0;
+      view.pivotY = vehicle.root.position.y + PIVOT_HEIGHT;
+      applyLens();
+    }
     if (!state.finished) {
       if (Math.abs(drive.speed) > 0.2) state.started = true;
       if (state.started) state.seconds += dt;
-      if (drive.s >= FINISH_S) {
+      if (drive.s >= FINISH_S && !drive.offroad && !drive.water.depth) {
         state.finished = true;
         drive.finished = true;
         syncSound();
       }
     }
-    vehicle.update(drive, state.cockpit);
+    vehicle.update(drive, inCockpit());
     props.update(dt);
   }
   updateCamera(dt);
@@ -494,8 +520,9 @@ function updateUI() {
     s: drive.s,
     speed: drive.speed,
     offroad: drive.offroad,
+    water: drive.water,
     seconds: state.seconds,
-    cockpit: state.cockpit,
+    cockpit: inCockpit(),
     muted: state.muted,
     paused: state.paused,
     finished: state.finished,
@@ -509,7 +536,7 @@ function updateUI() {
 function render() {
   renderer.render(scene, camera);
   // 后视镜只在骑手视角刷新（限频在 vehicle 内），放在主画面之后以复用本帧阴影。
-  if (!state.cockpit) return;
+  if (!inCockpit()) return;
   const firstMirrorFrame = vehicle.renderMirrors(renderer, scene, performance.now(), state.paused);
   sky.position.copy(camera.position); // 天空球跟随过后置相机，移回主相机
   sky.updateMatrixWorld();

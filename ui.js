@@ -92,6 +92,11 @@ export function createUI(action, input) {
     }
   }
   const choices = [...root.querySelectorAll('[data-bike]')];
+  const lakeHud = $('lake-hud'), bearing = $('bike-bearing');
+  const lakeStatus = $('lake-status'), lakeHint = $('lake-hint');
+  const gas = root.querySelector('.pedals .gas'), back = root.querySelector('.pedals .back');
+  const resume = el.pause.querySelector('[data-action="pause"]');
+  const recover = el.pause.querySelector('[data-action="reset"]');
   let activeBike = null;
   const nodes = [...el.track.querySelectorAll('.node')];
   const hudParts = [...root.querySelectorAll('.hud, .touch, .restore')];
@@ -297,7 +302,33 @@ export function createUI(action, input) {
     root.classList.toggle('is-cockpit', !!state.cockpit);
     el.restore.hidden = !state.hidden || overlay !== null;
 
-    const camera = state.cockpit ? '切换至跟随视角' : '切换至骑手视角';
+    const { swimmer, depth, returning } = state.water;
+    const swimming = !!swimmer;
+    if (root.classList.contains('is-swimming') !== swimming) {
+      root.classList.toggle('is-swimming', swimming);
+      setText(gas.querySelector('span'), swimming ? '前游' : '油门');
+      setText(back.querySelector('span'), swimming ? '后游' : '刹/退');
+      gas.setAttribute('aria-label', swimming ? '前游' : '油门');
+      back.setAttribute('aria-label', swimming ? '后游' : '刹车与后移');
+      setText(resume, swimming ? '继续游泳' : '继续骑行');
+    }
+    setText(recover, depth ? '返回岸上' : '回正车辆');
+    lakeHud.hidden = !depth || overlay !== null;
+    if (!lakeHud.hidden) {
+      bearing.hidden = !swimmer;
+      const touch = root.classList.contains('is-touch');
+      const forward = padOn ? PAD_LABELS[padType].rt : touch ? (swimming ? '前游' : '油门') : 'W';
+      if (swimmer) {
+        bearing.firstElementChild.style.transform = 'rotate(' + swimmer.bearing + 'rad)';
+        setText(lakeStatus, '浮车  ' + swimmer.distance.toFixed(1) + ' m');
+        const face = padOn ? PAD_LABELS[padType].y : touch ? '点箭头' : 'C';
+        setText(lakeHint, face + ' 对准车身 · 按住 ' + forward + ' 游近上车');
+      } else {
+        setText(lakeStatus, (returning ? '已上车' : '涉水') + ' · 水深 ' + depth.toFixed(1) + ' m');
+        setText(lakeHint, returning ? '按住 ' + forward + ' 骑回岸边' : '继续驶入深水将落水');
+      }
+    }
+    const camera = swimming ? '转向浮车' : state.cockpit ? '切换至跟随视角' : '切换至骑手视角';
     if (el['btn-camera'].getAttribute('aria-label') !== camera) el['btn-camera'].setAttribute('aria-label', camera);
     const muted = String(!!state.muted);
     if (el['btn-sound'].getAttribute('aria-pressed') !== muted) {
@@ -314,7 +345,7 @@ export function createUI(action, input) {
     el.gear.classList.toggle('reverse', speed < -0.3);
 
     // 海拔与路线
-    setText(el.altitude, altitudeAt(s));
+    setText(el.altitude, depth ? BASE_ALTITUDE : altitudeAt(s));
     const progress = s / LENGTH;
     setText(el.remain, ((LENGTH - s) / 1000).toFixed(2));
     el.fill.style.transform = `scaleX(${progress.toFixed(4)})`;
@@ -335,7 +366,7 @@ export function createUI(action, input) {
 
     // 偏离与逆行
     const wrongWay = speed > 2 && Math.cos((state.heading || 0) - roadHeading(s)) < -0.25;
-    el.notice.hidden = overlay !== null || !(wrongWay || state.offroad);
+    el.notice.hidden = !!depth || overlay !== null || !(wrongWay || state.offroad);
     if (!el.notice.hidden) setText(el['notice-text'], wrongWay ? '方向相反' : '偏离路线');
 
     // 初始键帽：开动后淡出

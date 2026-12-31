@@ -126,7 +126,7 @@ export function buildRider(body, bars, m, bike) {
 
   const up = new THREE.Vector3(0, 1, 0), delta = new THREE.Vector3();
   function limb(name, top, bottom, material, stripe) {
-    const node = group(body, name);
+    const node = group(name === 'cuff' ? body : rider, name);
     b.add(material, cyl(top, bottom, 1, 12));
     b.add(material, sphere(0, 0.5, 0, top, 0.145, top));
     b.add(m.black, sphere(0, -0.5, 0, bottom * 1.05, 0.157, bottom * 1.05));
@@ -144,7 +144,9 @@ export function buildRider(body, bars, m, bike) {
       b.add(m.red, place(cyl(top * 1.022, top * 1.022, 0.115), 0, 0.118));
     }
     b.build(node, name);
-    return (a, end, visible) => {
+    return (a, end, visible, parent = body) => {
+      // 第一视角仍显示前臂，游泳时跟随躯干。
+      if (name === 'cuff' && node.parent !== parent) parent.add(node);
       node.visible = visible;
       if (!visible) return;
       node.position.lerpVectors(a, end, 0.5);
@@ -170,10 +172,39 @@ export function buildRider(body, bars, m, bike) {
     b.add(m.black, place(rbox(0.11, 0.092, 0.129, 0.04), 0, 0.004, 0.013));
     b.add(m.trim, place(rbox(0.092, 0.028, 0.052), 0, 0.044, 0.012));
     b.build(glove, 'leather');
+    const grip = glove.position.clone();
     const hand = new THREE.Vector3(), elbow = hand.clone(), shoulder = hand.clone();
     const hip = new THREE.Vector3(s * 0.119, torso.position.y - 0.015, torso.position.z - 0.028), knee = hip.clone();
-    return (down, cockpit) => {
+    const pelvis = hip.clone();
+    return (down, cockpit, swim) => {
       shoulder.set(s * 0.19, 0.376, 0).applyQuaternion(torso.quaternion).add(torso.position);
+      if (swim) {
+        // 蛙泳：伸臂、外划、收肘，双腿稍后收蹬。手套随手腕离开车把。
+        if (glove.parent !== rider) rider.add(glove);
+        const a = swim.stroke;
+        const reach = (1 + Math.cos(a)) / 2;
+        const sweep = Math.sin(a);
+        elbow.set(s * (0.35 + 0.108 * sweep), -0.019 + 0.064 * sweep, -0.406 - 0.221 * reach);
+        hand.set(s * (0.129 + 0.41 * Math.max(0, sweep)), -0.068 - 0.05 * Math.cos(a), -0.468 - 0.426 * reach);
+        sleeve(shoulder, elbow, true);
+        cuff(elbow, hand, true, rider);
+        glove.position.copy(hand);
+        glove.rotation.set(0.24, -s * sweep, 0);
+        const kick = (1 - Math.cos(a - 0.98)) * 0.5;
+        pelvis.set(s * 0.107, 0, 0);
+        knee.set(s * (0.114 + 0.127 * kick), -0.067 - 0.148 * kick, 0.398 - 0.122 * kick);
+        boot.position.set(s * (0.104 + 0.188 * kick), -0.106 + 0.18 * kick, 0.771 - 0.281 * kick);
+        boot.rotation.set(-1.27, s * kick * 0.45, 0);
+        thigh(pelvis, knee, true);
+        shin(knee, boot.position, true);
+        return;
+      }
+      if (glove.parent !== bars) {
+        bars.add(glove);
+        glove.position.copy(grip);
+        glove.rotation.set(0, 0, 0);
+        boot.rotation.set(0, 0, 0);
+      }
       hand.copy(glove.position).applyQuaternion(bars.quaternion).add(bars.position);
       elbow.lerpVectors(shoulder, hand, 0.5);
       elbow.x += s * 0.075;
@@ -198,8 +229,25 @@ export function buildRider(body, bars, m, bike) {
     };
   });
   const posture = street ? -0.36 : compact ? -0.16 : -0.227;
-  return ({ speed, steer, lean }, cockpit) => {
-    rider.visible = !cockpit;
+  const seat = torso.position.clone();
+  const yaw = new THREE.Quaternion();
+  return ({ speed, steer, lean, water }, cockpit) => {
+    const swim = water.swimmer;
+    rider.visible = !!swim || !cockpit;
+    if (swim) {
+      // 保留所属车型的节点层级，抵消浮车的平移、倾斜和转向。
+      rider.position.set(swim.x, -0.141 + 0.031 * Math.sin(swim.stroke), swim.z);
+      body.worldToLocal(rider.position);
+      body.getWorldQuaternion(rider.quaternion).invert().multiply(yaw.setFromAxisAngle(up, -swim.yaw));
+      torso.position.set(0, 0, 0);
+      torso.rotation.set(-1.16 + 0.07 * Math.sin(swim.stroke), 0, 0);
+      helmet.rotation.set(1.04, 0, 0);
+      for (const move of limbs) move(0, false, swim);
+      return;
+    }
+    rider.position.set(0, 0, 0);
+    rider.quaternion.identity();
+    torso.position.copy(seat);
     const down = 1 - THREE.MathUtils.smoothstep(speed, 0.35, 2.3);
     torso.rotation.set(posture - Math.min(0.142, Math.abs(speed) * 0.005), 0, lean.roll * 0.08);
     helmet.rotation.set(-torso.rotation.x - 0.06, -steer * 0.23, -lean.roll * 0.34);

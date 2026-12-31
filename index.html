@@ -53,6 +53,17 @@
     <i></i><span id="notice-text">偏离路线</span><em class="for-keys"><kbd>R</kbd>回正</em><em class="for-touch">轻触回正</em><em class="for-pad"><kbd data-pad="x">X</kbd>回正</em>
   </button>
 
+  <div id="lake-hud" class="hud" hidden>
+    <div class="lake-bar">
+      <button type="button" id="bike-bearing" data-action="camera" aria-label="转向浮车" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 21 21 12 17 3 21Z"/></svg>
+      </button>
+      <span id="lake-status"></span>
+      <button type="button" data-action="reset"><kbd class="for-keys">R</kbd><kbd class="for-pad" data-pad="x">X</kbd>回岸</button>
+    </div>
+    <p id="lake-hint"></p>
+  </div>
+
   <section class="gauge hud" aria-label="车速表">
     <svg viewBox="-100 -100 200 200" aria-hidden="true">
       <g id="dial"></g>
@@ -132,12 +143,12 @@
       </div>
       <div class="help" id="help" hidden>
         <dl class="for-keys">
-          <div><dt><kbd>W</kbd><kbd>S</kbd></dt><dd>油门 / 刹车后移</dd></div>
+          <div><dt><kbd>W</kbd><kbd>S</kbd></dt><dd>油门 / 刹车，水中前后游</dd></div>
           <div><dt><kbd>A</kbd><kbd>D</kbd></dt><dd>转向（方向键同效）</dd></div>
           <div><dt><kbd>空格</kbd></dt><dd>后刹</dd></div>
-          <div><dt><kbd>R</kbd></dt><dd>回正车辆</dd></div>
+          <div><dt><kbd>R</kbd></dt><dd>回正 / 水中回岸</dd></div>
           <div><dt><kbd>B</kbd></dt><dd>起点或暂停时换车</dd></div>
-          <div><dt><kbd>C</kbd></dt><dd>骑手 / 跟随</dd></div>
+          <div><dt><kbd>C</kbd></dt><dd>视角 / 水中对准车</dd></div>
           <div><dt><kbd>M</kbd></dt><dd>静音</dd></div>
           <div><dt><kbd>P</kbd><kbd>Esc</kbd></dt><dd>暂停 / 继续</dd></div>
           <div><dt><kbd>F</kbd></dt><dd>全屏</dd></div>
@@ -146,6 +157,7 @@
           <div><dt>滚轮</dt><dd>变焦</dd></div>
         </dl>
         <dl class="for-touch">
+          <div><dt>游泳</dt><dd>点箭头对准车，游近上车</dd></div>
           <div><dt>左下</dt><dd>转向</dd></div>
           <div><dt>右下</dt><dd>油门、刹车后移与后刹</dd></div>
           <div><dt>拖动画面</dt><dd>环视</dd></div>
@@ -158,8 +170,8 @@
           <div><dt><kbd data-pad="b">B</kbd></dt><dd>起点或暂停时换车</dd></div>
           <div><dt>右摇杆</dt><dd>环视</dd></div>
           <div><dt><kbd data-pad="a">A</kbd></dt><dd>后刹</dd></div>
-          <div><dt><kbd data-pad="x">X</kbd></dt><dd>回正车辆</dd></div>
-          <div><dt><kbd data-pad="y">Y</kbd></dt><dd>切换视角</dd></div>
+          <div><dt><kbd data-pad="x">X</kbd></dt><dd>回正 / 水中回岸</dd></div>
+          <div><dt><kbd data-pad="y">Y</kbd></dt><dd>视角 / 水中对准车</dd></div>
           <div><dt><kbd data-pad="menu">Menu</kbd></dt><dd>暂停 / 继续</dd></div>
           <div><dt><kbd data-pad="view">View</kbd></dt><dd>显隐界面</dd></div>
           <div><dt>暂停时<kbd data-pad="a">A</kbd></dt><dd>继续</dd></div>
