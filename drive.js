@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import { roadX, roadY, LENGTH } from './route.js';
 import { heightAt } from './terrain.js';
 
-import { WHEELBASE, FRONT_RADIUS, REAR_RADIUS, HALF_LENGTH as HALF_L, HALF_WIDTH as HALF_W } from './bike.js';
+import { engineRpm } from './bike.js';
 
 const ROAD_HALF = 3.8;
 const BOUND_LAT = 11;
@@ -34,17 +34,18 @@ const ground = (x, z) => {
   return Number.isFinite(y) ? y : roadY(-z);
 };
 
-export function createDrive(scene, car, obstacles = []) {
+export function createDrive(scene, vehicle, obstacles = []) {
+  let { root: car, bike } = vehicle;
   let x = 0, z = 0, h = 0;
   let vLat = 0, yawRate = 0, throttle = 0, time = 0;
   let freeTime = 0, offAmt = 0, impact = 0, wasHit = false;
   const spring = { heave: 0, heaveV: 0, pitch: 0, pitchV: 0, roll: 0, rollV: 0 };
 
-  const body = car.userData.body;
+
   const euler = new THREE.Euler(0, 0, 0, 'YXZ');
 
   const dust = createDust(scene);
-  const shadow = createContactShadow(scene);
+  const shadow = createContactShadow(scene, bike.wheelbase);
   const audio = createAudio();
   let debugGroup = null, debugCar = null, debugOn = false;
 
@@ -66,6 +67,7 @@ export function createDrive(scene, car, obstacles = []) {
 
   function collide() {
     if (indexed !== obstacles.length) indexObstacles();
+    const { halfLength: HALF_L, halfWidth: HALF_W } = bike;
     const reach = HALF_L + HALF_W + maxR;
     for (let iter = 0; iter < 4; iter++) {
       let touched = false;
@@ -166,7 +168,7 @@ export function createDrive(scene, car, obstacles = []) {
     throttle = damp(throttle, target, target === 0 ? 18 : 11, dt);
 
     let a = 0, resist = 0.6 + 0.0011 * v * v;
-    if (throttle > 0.001 && !braking) a += throttle * 6.2 * Math.max(0, 1 - Math.pow(Math.max(0, v) / V_MAX, 2.6));
+    if (throttle > 0.001 && !braking) a += throttle * bike.acceleration * Math.max(0, 1 - Math.pow(Math.max(0, v) / V_MAX, 2.6));
     if (throttle < -0.001 && !braking) a += throttle * 3.5 * Math.max(0, 1 - Math.pow(Math.max(0, -v) / V_REV, 2));
     if (Math.abs(throttle) > 0.2 && !braking) resist *= 0.3;
     if (braking) resist += 11.5 * (back || gas); // 倒车中踩油门同样是刹车
@@ -174,8 +176,8 @@ export function createDrive(scene, car, obstacles = []) {
     resist += offAmt * (0.9 + Math.max(0, Math.abs(v) - V_OFF) * 0.55);
 
     const b = basis(h);
-    const w = WHEELBASE / 2;
-    const grade = (ground(x + b.fx * w, z + b.fz * w) - ground(x - b.fx * w, z - b.fz * w)) / WHEELBASE;
+    const w = bike.wheelbase / 2;
+    const grade = (ground(x + b.fx * w, z + b.fz * w) - ground(x - b.fx * w, z - b.fz * w)) / bike.wheelbase;
     const moving = target !== 0 || Math.abs(v) > 0.35;
     if (moving) a -= clamp(grade, -0.3, 0.3) * 3.2;
 
@@ -190,9 +192,9 @@ export function createDrive(scene, car, obstacles = []) {
     // yaw: bicycle model limited by lateral grip
     const av = Math.abs(v);
     const aLat = lerp(9.2, 6.5, offAmt);
-    const maxAngle = Math.min(0.56, Math.atan(WHEELBASE * aLat / Math.max(1, v * v)));
+    const maxAngle = Math.min(0.56, Math.atan(bike.wheelbase * aLat / Math.max(1, v * v)));
     drive.wheelAngle = drive.steer * maxAngle;
-    let yawTarget = v / WHEELBASE * Math.tan(drive.wheelAngle);
+    let yawTarget = v / bike.wheelbase * Math.tan(drive.wheelAngle);
 
     // gentle road-following help: heading only (never pulls to the centre line),
     // capped rate, only with hands off the direction keys and already roughly aligned.
@@ -255,14 +257,15 @@ export function createDrive(scene, car, obstacles = []) {
 
   function pose() {
     const b = basis(h);
-    const w = WHEELBASE / 2;
+    const w = bike.wheelbase / 2;
     const front = ground(x + b.fx * w, z + b.fz * w);
     const rear = ground(x - b.fx * w, z - b.fz * w);
-    const pitch = Math.atan((front - rear) / WHEELBASE);
+    const pitch = Math.atan((front - rear) / bike.wheelbase);
     // 两轮共用地面中心线，倾斜时补偿圆胎肩的接地点高度。
     const lift = 0.065 * (1 - Math.cos(spring.roll));
     car.position.set(x, (front + rear) / 2 + lift, z);
     car.quaternion.setFromEuler(euler.set(pitch, -h, spring.roll));
+    const body = car.userData.body;
     if (body) {
       body.position.y = clamp(spring.heave, -0.025, 0.025);
       body.rotation.x = spring.pitch;
@@ -279,18 +282,16 @@ export function createDrive(scene, car, obstacles = []) {
     const n = Math.ceil(dt * 60 - 1e-6) || 1;
     for (let i = 0; i < n; i++) physics(dt / n, input);
     pose();
-    drive.frontSpin = (drive.frontSpin + drive.speed * dt / FRONT_RADIUS) % (Math.PI * 2);
-    drive.wheelSpin = (drive.wheelSpin + drive.speed * dt / REAR_RADIUS) % (Math.PI * 2);
+    drive.frontSpin = (drive.frontSpin + drive.speed * dt / bike.frontRadius) % (Math.PI * 2);
+    drive.wheelSpin = (drive.wheelSpin + drive.speed * dt / bike.rearRadius) % (Math.PI * 2);
     const slip = Math.max(Math.abs(vLat), input.hand && Math.abs(drive.speed) > 2 ? 3 : 0);
     const launch = (input.gas || input.throttle > 0) && drive.speed >= 0 && drive.speed < 7 ? Math.max(0, throttle) * (1 - drive.speed / 7) : 0;
-    dust.emit(dt, { x, z, b: basis(h), speed: drive.speed, vLat, slip, off: offAmt, launch });
+    dust.emit(dt, { x, z, wheelbase: bike.wheelbase, b: basis(h), speed: drive.speed, vLat, slip, off: offAmt, launch });
     dust.update(dt);
-    shadow.update(x, z, basis(h));
-    // CVT 起步后保持动力区转速，巡航收油时回落，不模拟固定挡位。
+    shadow.update(x, z, basis(h), bike.wheelbase);
     const load = drive.brake ? 0 : Math.max(0, throttle);
-    const targetRpm = Math.max(1500 + Math.max(0, drive.speed) * 145, 1500 + load * (3800 + 2100 * smooth(8, V_MAX, drive.speed)));
-    drive.rpm = damp(drive.rpm, targetRpm, 6, dt);
-    audio.update(dt, { speed: drive.speed, rpm: drive.rpm, load, off: offAmt, slip });
+    drive.rpm = damp(drive.rpm, engineRpm(bike, drive.speed, load), bike.shiftKmh ? 12 : 6, dt);
+    audio.update(dt, { speed: drive.speed, rpm: drive.rpm, cylinders: bike.cylinders, load, off: offAmt, slip });
     updateDebug();
   }
 
@@ -301,12 +302,12 @@ export function createDrive(scene, car, obstacles = []) {
     wasHit = false;
     for (const k in spring) spring[k] = 0;
     drive.speed = drive.steer = drive.wheelAngle = drive.wheelSpin = drive.frontSpin = 0;
-    drive.rpm = 1500;
+    drive.rpm = bike.idle;
     drive.brake = drive.offroad = false;
     dust.clear();
     indexObstacles();
     pose();
-    shadow.update(x, z, basis(h), true);
+    shadow.update(x, z, basis(h), bike.wheelbase, true);
     updateDebug();
   }
 
@@ -343,7 +344,7 @@ export function createDrive(scene, car, obstacles = []) {
     }
     line(edges, 0x44ff88);
     line(limits, 0xffcc22);
-    const boxGeo = new THREE.BoxGeometry(HALF_W * 2, 1.5, HALF_L * 2);
+    const boxGeo = new THREE.BoxGeometry(2, 1.5, 2);
     debugCar = new THREE.LineSegments(new THREE.EdgesGeometry(boxGeo),
       new THREE.LineBasicMaterial({ color: 0x33ddff, depthTest: false, transparent: true, toneMapped: false, fog: false }));
     boxGeo.dispose();
@@ -354,6 +355,7 @@ export function createDrive(scene, car, obstacles = []) {
   function updateDebug() {
     if (!debugOn) return;
     debugCar.position.set(x, car.position.y + 0.85, z);
+    debugCar.scale.set(bike.halfWidth, 1, bike.halfLength);
     debugCar.rotation.y = -h;
   }
 
@@ -363,6 +365,15 @@ export function createDrive(scene, car, obstacles = []) {
     wheelAngle: 0,   // front wheel, positive = right -> wheel.rotation.y = -wheelAngle
     frontSpin: 0, wheelSpin: 0,    // rolling angle, positive = forward -> wheel.rotation.x = -wheelSpin
     lean: { pitch: 0, roll: 0, heave: 0 },
+    // 只换模型和车型参数，保留路线进度、速度、悬挂与音频上下文。
+    setVehicle(next) {
+      car = next.root;
+      bike = next.bike;
+      drive.rpm = engineRpm(bike, drive.speed, drive.brake ? 0 : Math.max(0, throttle));
+      pose();
+      shadow.update(x, z, basis(h), bike.wheelbase, true);
+      updateDebug();
+    },
     reset,
     step,
     sound(enabled) { audio.enable(!!enabled); },
@@ -378,7 +389,7 @@ export function createDrive(scene, car, obstacles = []) {
 }
 
 // ============================ contact shadow ============================
-function createContactShadow(scene) {
+function createContactShadow(scene, baseWheelbase) {
   const W = 1.35, L = 2.8, NX = 11, NZ = 19;
   const TW = 64, TH = 128;
   const data = new Uint8Array(TW * TH * 4);
@@ -386,7 +397,7 @@ function createContactShadow(scene) {
     for (let i = 0; i < TW; i++) {
       const lx = ((i + 0.5) / TW - 0.5) * W, lz = ((j + 0.5) / TH - 0.5) * L;
       let a = 0.46 * Math.exp(-((lx / 0.31) ** 2 + (lz / 0.73) ** 2));
-      for (const wz of [-WHEELBASE / 2, WHEELBASE / 2]) {
+      for (const wz of [-baseWheelbase / 2, baseWheelbase / 2]) {
         const t = Math.hypot(lx / 0.135, (lz - wz) / 0.24);
         a = 1 - (1 - a) * (1 - 0.78 * Math.exp(-t * t));
       }
@@ -417,12 +428,12 @@ function createContactShadow(scene) {
   scene.add(mesh);
   let lastKey = '';
   return {
-    update(x, z, b, force) {
+    update(x, z, b, wheelbase, force) {
       const key = `${x.toFixed(3)},${z.toFixed(3)},${b.fx.toFixed(3)},${b.fz.toFixed(3)}`;
       if (!force && key === lastKey) return;
       lastKey = key;
       for (let i = 0; i < pos.count; i++) {
-        const r = local[i * 2], f = local[i * 2 + 1];
+        const r = local[i * 2], f = local[i * 2 + 1] * wheelbase / baseWheelbase;
         const wx = x + b.rx * r + b.fx * f, wz = z + b.rz * r + b.fz * f;
         pos.setXYZ(i, wx, ground(wx, wz) + 0.028, wz);
       }
@@ -525,7 +536,7 @@ function createDust(scene) {
   function spawn(e, side, kind, strength) {
     const i = next; next = (next + 1) % N;
     if (life[i] <= 0) live++;
-    const f = -WHEELBASE / 2 - 0.14;
+    const f = -e.wheelbase / 2 - 0.14;
     const r = rnd(-0.07, 0.07);
     const { b } = e;
     const px = e.x + b.rx * r + b.fx * f, pz = e.z + b.rz * r + b.fz * f;
@@ -690,7 +701,7 @@ function createAudio() {
       if (!on || !ctx) return;
       const av = Math.abs(s.speed);
       const { rpm, load } = s;
-      const f = rpm / 120; // 四冲程单缸，每两转点火一次
+      const f = rpm * s.cylinders / 120; // 四冲程平均点火频率
       for (const { o, ratio } of n.osc) to(o.frequency, f * ratio, 0.025);
       to(n.engFilter.frequency, 160 + rpm * 0.075 + load * 290);
       to(n.engGain.gain, 0.085 + load * 0.09 + rpm * 0.000007, 0.04);

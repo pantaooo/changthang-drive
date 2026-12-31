@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#0b1116">
 <link rel="icon" href="data:,">
-<title>羌塘无人区 · 升仕 368G 钢琴黑</title>
+<title>羌塘无人区 · 高原骑行</title>
 <style>/*STYLE*/</style>
 </head>
 <body>
@@ -23,7 +23,7 @@
     </svg>
     <div class="name">
       <h1>羌塘无人区</h1>
-      <p>ZONTES · 368G</p>
+      <p id="bike-brand"></p>
     </div>
     <i class="rule"></i>
     <div class="altitude" title="海拔">
@@ -31,6 +31,8 @@
       <b id="altitude">4718</b><small>m</small>
     </div>
   </header>
+
+  <div class="bike-picker hud" id="start-bikes" role="group" aria-label="选择座驾"></div>
 
   <nav class="tools hud" aria-label="游戏控制">
     <button type="button" class="tool" id="btn-camera" data-action="camera" aria-label="切换视角">
@@ -118,6 +120,7 @@
   <div class="overlay pause" id="pause" role="dialog" aria-modal="true" aria-labelledby="pause-title" tabindex="-1" hidden>
     <div class="sheet">
       <h2 id="pause-title">已暂停</h2>
+      <div class="bike-picker" role="group" aria-label="选择座驾"></div>
       <p class="pad-note" id="pad-note" role="status" hidden></p>
       <button type="button" class="primary" data-action="pause">继续骑行</button>
       <p class="pad-hint for-pad">手柄按<kbd data-pad="a">A</kbd>继续</p>
@@ -133,6 +136,7 @@
           <div><dt><kbd>A</kbd><kbd>D</kbd></dt><dd>转向（方向键同效）</dd></div>
           <div><dt><kbd>空格</kbd></dt><dd>后刹</dd></div>
           <div><dt><kbd>R</kbd></dt><dd>回正车辆</dd></div>
+          <div><dt><kbd>B</kbd></dt><dd>起点或暂停时换车</dd></div>
           <div><dt><kbd>C</kbd></dt><dd>骑手 / 跟随</dd></div>
           <div><dt><kbd>M</kbd></dt><dd>静音</dd></div>
           <div><dt><kbd>P</kbd><kbd>Esc</kbd></dt><dd>暂停 / 继续</dd></div>
@@ -151,6 +155,7 @@
           <div><dt>十字键</dt><dd>方向替代</dd></div>
           <div><dt><kbd data-pad="rt">RT</kbd></dt><dd>油门</dd></div>
           <div><dt><kbd data-pad="lt">LT</kbd></dt><dd>刹车 / 后移</dd></div>
+          <div><dt><kbd data-pad="b">B</kbd></dt><dd>起点或暂停时换车</dd></div>
           <div><dt>右摇杆</dt><dd>环视</dd></div>
           <div><dt><kbd data-pad="a">A</kbd></dt><dd>后刹</dd></div>
           <div><dt><kbd data-pad="x">X</kbd></dt><dd>回正车辆</dd></div>
@@ -185,7 +190,7 @@
     <path pathLength="1" d="M6 34c8-3.500 14 2 22-1s11-2 15 1"/>
   </svg>
   <h2 id="loader-title">羌塘无人区</h2>
-  <p id="loader-text">升仕 368G · 钢琴黑</p>
+  <p id="loader-text">升仕 368G · 铃木 GSX-8S</p>
   <i class="bar"></i>
   <button type="button" class="primary" id="reload" hidden>重新载入</button>
 </div>

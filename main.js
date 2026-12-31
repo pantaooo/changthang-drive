@@ -5,6 +5,7 @@ import assets from 'game-assets';
 import { LENGTH } from './route.js';
 import { createTerrain, heightAt } from './terrain.js';
 import { createLandmarks } from './landmarks.js';
+import { bikes } from './bike.js';
 import { createVehicle } from './vehicle.js';
 import { createDrive } from './drive.js';
 import { createGamepad } from './gamepad.js';
@@ -29,7 +30,7 @@ const KEYS = {
   Space: 'hand',
 };
 const ACTION_KEYS = {
-  KeyC: 'camera', KeyM: 'sound', KeyR: 'reset', KeyH: 'hud', KeyP: 'pause', Escape: 'pause', KeyF: 'fullscreen',
+  KeyB: 'cycleBike', KeyC: 'camera', KeyM: 'sound', KeyR: 'reset', KeyH: 'hud', KeyP: 'pause', Escape: 'pause', KeyF: 'fullscreen',
 };
 // 过终点后的停车指令：油门与刹车同时给，drive 只制动、不会转为倒车。
 const STOP_INPUT = Object.freeze({ gas: true, back: true, left: false, right: false, hand: true });
@@ -39,6 +40,15 @@ const approach = (from, to, rate, dt) => from + (to - from) * (1 - Math.exp(-rat
 const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
 const testMode = new URLSearchParams(location.search).has('test');
+const garage = new Map();
+const bikeKey = 'changthang.bike';
+function initialBike() {
+  try {
+    const id = localStorage.getItem(bikeKey);
+    return bikes.find(bike => bike.id === id) ?? bikes[0];
+  } catch { return bikes[0]; }
+}
+
 const canvas = document.querySelector('#view');
 const input = { gas: false, back: false, left: false, right: false, hand: false };
 const state = {
@@ -178,6 +188,7 @@ function readGamepad(dt) {
     if (hit.has(0)) gamepad.consumeA();
     action('pause');
   }
+  if (hit.has(1)) action('cycleBike');
   if (hit.has(2)) action('reset');   // X / □
   if (hit.has(3)) action('camera');  // Y / △
   if (hit.has(8)) action('hud');     // View / Create
@@ -190,10 +201,37 @@ function readGamepad(dt) {
 }
 
 // ---------------------------------------------------------------- 动作
-function action(name) {
+// 每款车按需建模一次，切换时只把当前座驾放入场景。
+function getVehicle(bike) {
+  if (!garage.has(bike)) garage.set(bike, createVehicle(scene.environment, bike));
+  return garage.get(bike);
+}
+
+function selectBike(bike) {
+  if (!bike || bike === vehicle.bike || state.finished || (state.started && !state.paused)) return;
+  const next = getVehicle(bike);
+  scene.remove(vehicle.root);
+  vehicle = next;
+  scene.add(vehicle.root);
+  drive.setVehicle(vehicle);
+  vehicle.invalidateMirrors();
+  vehicle.update(drive, state.cockpit);
+  updateCamera(0);
+  land.update(0, camera);
+  followSun();
+  try { localStorage.setItem(bikeKey, bike.id); } catch { /* 禁用存储时仍可在本局换车 */ }
+}
+
+function action(name, id) {
   if (name === 'fullscreen') { toggleFullscreen(); return; }
   if (!state.ready) return;
   switch (name) {
+    case 'selectBike':
+      selectBike(bikes.find(bike => bike.id === id));
+      break;
+    case 'cycleBike':
+      selectBike(bikes[(bikes.indexOf(vehicle.bike) + 1) % bikes.length]);
+      break;
     case 'camera':
       state.cockpit = !state.cockpit;
       view.intro = view.yaw = view.pitch = 0;
@@ -451,6 +489,8 @@ function step(dt) {
 function updateUI() {
   if (!state.ready) return;
   ui.update({
+    bike: vehicle.bike,
+    started: state.started,
     s: drive.s,
     speed: drive.speed,
     offroad: drive.offroad,
@@ -514,9 +554,9 @@ async function boot() {
 
   land = await createTerrain(scene, assets, panorama);
   props = createLandmarks(scene);
-  vehicle = createVehicle(scene.environment);
+  vehicle = getVehicle(initialBike());
   scene.add(vehicle.root);
-  drive = createDrive(scene, vehicle.root, [...(land.obstacles ?? []), ...(props.obstacles ?? [])]);
+  drive = createDrive(scene, vehicle, [...(land.obstacles ?? []), ...(props.obstacles ?? [])]);
 
   resize();
   window.addEventListener('resize', () => {
@@ -535,7 +575,7 @@ async function boot() {
 
   if (testMode) {
     window.game = {
-      drive, car: vehicle.root, camera, scene, renderer, input, action, step, render,
+      drive, get car() { return vehicle.root; }, camera, scene, renderer, input, action, step, render,
       reset(s = 0) {
         restart(s);
         updateUI();

@@ -1,66 +1,13 @@
-// 升仕 368G · 钢琴黑。车头沿 -Z，+X 是右侧，原点在前后轮触地点中间，单位米。
-import { WHEELBASE, FRONT_RADIUS, REAR_RADIUS, gearFor } from './bike.js';
+// 车头沿 -Z，+X 是右侧，原点在前后轮触地点中间，单位米。
+import { gearFor } from './bike.js';
 import * as THREE from 'three';
-import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-
+import { Batch, box, cyl, disc, ring, group, lettering, makeCanvas, canvasTexture, pipe, place, rbox, rod, shell, sides, sphere, strip } from './bike-parts.js';
+import { buildRider } from './rider.js';
+import { buildSuzuki } from './suzuki.js';
 const PI = Math.PI;
 
 const MIRROR_W = 512, MIRROR_H = 240, MIRROR_FOV = 34;
 const MIRROR_INTERVAL = 1000 / 15; // ms
-
-function makeCanvas(w, h) {
-  const c = document.createElement('canvas');
-  c.width = w; c.height = h;
-  return [c, c.getContext('2d')];
-}
-
-function canvasTexture(canvas, srgb = true) {
-  const t = new THREE.CanvasTexture(canvas);
-  t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-  t.anisotropy = 8;
-  return t;
-}
-
-/** 位移 / 旋转（XYZ 欧拉）一次性应用到几何体 */
-function place(geo, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) {
-  if (rx || ry || rz) geo.applyMatrix4(new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(rx, ry, rz)));
-  geo.translate(x, y, z);
-  return geo;
-}
-
-function rbox(w, h, d, r = 0.02, seg = 2) {
-  return new RoundedBoxGeometry(w, h, d, seg, Math.min(r, w / 2 - 1e-4, h / 2 - 1e-4, d / 2 - 1e-4));
-}
-const box = (w, h, d) => new THREE.BoxGeometry(w, h, d);
-const cyl = (rt, rb, h, seg = 16, open = false) => new THREE.CylinderGeometry(rt, rb, h, seg, 1, open);
-
-/** 两点间圆杆 */
-function rod(a, b, r, seg = 8) {
-  const va = new THREE.Vector3(...a), vb = new THREE.Vector3(...b);
-  const d = vb.clone().sub(va);
-  const g = cyl(r, r, d.length(), seg);
-  g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize()));
-  const m = va.add(vb).multiplyScalar(0.5);
-  g.translate(m.x, m.y, m.z);
-  return g;
-}
-
-/** 折线管（圆角过渡） */
-function pipe(points, r, seg = 24, radial = 8) {
-  const curve = new THREE.CurvePath();
-  const v = points.map((p) => new THREE.Vector3(...p));
-  let last = v[0];
-  for (let i = 1; i < v.length - 1; i++) {
-    const a = v[i].clone().lerp(v[i - 1], Math.min(0.45, 0.07 / v[i].distanceTo(v[i - 1])));
-    const b = v[i].clone().lerp(v[i + 1], Math.min(0.45, 0.07 / v[i].distanceTo(v[i + 1])));
-    curve.add(new THREE.LineCurve3(last, a));
-    curve.add(new THREE.QuadraticBezierCurve3(a, v[i], b));
-    last = b;
-  }
-  curve.add(new THREE.LineCurve3(last, v[v.length - 1]));
-  return new THREE.TubeGeometry(curve, seg * (v.length - 1), r, radial, false);
-}
 
 /** 凸/简单多边形倒圆角 */
 function roundedPath(pts, r, path = new THREE.Shape()) {
@@ -93,93 +40,6 @@ function mirrorGeometry(w, h, r, cu, cv, dv) {
   return g;
 }
 
-class Batch {
-  constructor() { this.map = new Map(); }
-  add(mat, geo) {
-    const g = geo.index ? geo.toNonIndexed() : geo;
-    g.clearGroups();
-    for (const name of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(name)) g.deleteAttribute(name);
-    if (!g.attributes.uv) g.setAttribute('uv', new THREE.Float32BufferAttribute(g.attributes.position.count * 2, 2));
-    if (!this.map.has(mat)) this.map.set(mat, []);
-    this.map.get(mat).push(g);
-    return g;
-  }
-  build(parent, prefix) {
-    const out = [];
-    for (const [mat, list] of this.map) {
-      const merged = mergeGeometries(list, false);
-      if (!merged) throw new Error(`vehicle.js: merge failed (${prefix}:${mat.name})`);
-      list.forEach((g) => g.dispose());
-      const mesh = new THREE.Mesh(merged, mat);
-      mesh.name = `${prefix}:${mat.name}`;
-      mesh.castShadow = mesh.receiveShadow = !mat.transparent;
-      parent.add(mesh);
-      out.push(mesh);
-    }
-    this.map.clear();
-    return out;
-  }
-}
-
-const sides = [-1, 1];
-const axle = WHEELBASE / 2;
-const group = (parent, name, x = 0, y = 0, z = 0) => {
-  const node = new THREE.Group();
-  node.name = name;
-  node.position.set(x, y, z);
-  parent.add(node);
-  return node;
-};
-const sphere = (x, y, z, w, h, d) => new THREE.SphereGeometry(1, 20, 14).scale(w, h, d).translate(x, y, z);
-const ring = (r, t, x = 0) => new THREE.TorusGeometry(r, t, 10, 56).rotateY(PI / 2).translate(x, 0, 0);
-const disc = (r, length, x = 0) => place(cyl(r, r, length, 36), x, 0, 0, 0, 0, PI / 2);
-
-// 沿车长连接八边形截面 [z, 底, 顶, 半宽]，用于带折线的外壳和鞍座。
-function shell(rows, bevel = 0.25) {
-  const vertices = [], indices = [];
-  for (const [z, bottom, top, w] of rows) {
-    const b = (top - bottom) * bevel;
-    vertices.push(-w * 0.68, bottom, z, w * 0.68, bottom, z, w, bottom + b, z,
-      w, top - b, z, w * 0.74, top, z, -w * 0.74, top, z, -w, top - b, z, -w, bottom + b, z);
-  }
-  const end = (rows.length - 1) * 8;
-  for (let i = 0; i < end; i++) {
-    const j = i % 8 === 7 ? i - 7 : i + 1;
-    indices.push(i, j, j + 8, i, j + 8, i + 8);
-  }
-  for (let i = 1; i < 7; i++) indices.push(0, i + 1, i, end, end + i, end + i + 1);
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
-  geo.setIndex(indices);
-  // 保留折线的同时让高光沿外壳连续过渡。
-  geo.computeVertexNormals();
-  const result = geo.toNonIndexed();
-  const smooth = result.attributes.normal.clone();
-  result.computeVertexNormals();
-  const normal = result.attributes.normal;
-  for (let i = 0; i < normal.array.length; i++) {
-    normal.array[i] = THREE.MathUtils.lerp(normal.array[i], smooth.array[i], 0.52);
-  }
-  result.normalizeNormals();
-  return result;
-}
-
-// 任意倾角的覆板，由有序三角带构成，左右两侧共用轮廓。
-function strip(points, side = 1) {
-  const data = [];
-  for (let i = 2; i < points.length; i++) {
-    const triangle = i % 2 ? [i - 1, i - 2, i] : [i - 2, i - 1, i];
-    for (const j of triangle) {
-      const [x, y, z] = points[j];
-      data.push(x * side, y, z);
-    }
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(data, 3));
-  geo.computeVertexNormals();
-  return geo;
-}
-
 function materials() {
   const finish = (name, color, roughness, metalness = 0, options = {}) =>
     new THREE.MeshStandardMaterial({ name, color, roughness, metalness, side: THREE.DoubleSide, ...options });
@@ -202,27 +62,46 @@ function materials() {
   };
 }
 
-function makeWheel(parent, front, m) {
-  const radius = front ? FRONT_RADIUS : REAR_RADIUS;
-  const section = front ? 0.055 : 0.075;
-  const rim = front ? 0.216 : 0.178;
+function makeWheel(parent, front, m, bike) {
+  const street = bike.id === 'gsx8s';
+  const radius = front ? bike.frontRadius : bike.rearRadius;
+  const section = street ? (front ? 0.06 : 0.09) : (front ? 0.055 : 0.075);
+  const rim = front || street ? 0.216 : 0.178;
+  const rimMat = street ? m.paint : m.trim;
   const wheel = group(parent, front ? 'frontWheel' : 'rearWheel');
   const b = new Batch();
-  b.add(m.black, ring(radius - section - 0.004, section));
-  // 交错块状胎纹，轮缘细线和钢丝交叉辐条随轮毂滚动。
-  for (let i = 0; i < 48; i++) {
+  // 胎宽和胎壁高度独立，防止宽胎遮住轮圈。街胎有弧形排水槽，踏板车使用块状胎纹。
+  const outer = radius - (street ? 0 : 0.004);
+  const wall = (outer - rim + 0.012) / 2;
+  b.add(m.black, ring(outer - wall, wall).scale(section / wall, 1, 1));
+  for (let i = 0; i < (street ? 24 : 48); i++) {
     for (const side of sides) {
-      const a = (i + (side > 0 ? 0.36 : 0)) * PI / 24;
-      const tread = place(box(section * 0.94, 0.013, 0.027), side * section * 0.38, radius - 0.012, 0, 0, side * 0.32, -side * 0.39);
-      b.add(m.black, tread.rotateX(a));
+      const a = (i + (side > 0 ? 0.36 : 0)) * PI / (street ? 12 : 24);
+      if (street) {
+        const groove = [[0.11, 0], [0.5, 0.024], [0.86, 0.033]].map(([u, z]) =>
+          [side * section * u, outer - wall * (1 - Math.sqrt(1 - u * u)) - z * z / (2 * outer), z]);
+        b.add(m.trim, pipe(groove, 0.0019, 4, 4).rotateX(a));
+      } else {
+        const tread = place(box(section * 0.94, 0.013, 0.027), side * section * 0.38, radius - 0.012, 0, 0, side * 0.32, -side * 0.39);
+        b.add(m.black, tread.rotateX(a));
+      }
     }
   }
-  b.add(m.trim, place(cyl(rim, rim, section * 1.3, 56, true), 0, 0, 0, 0, 0, PI / 2));
+  b.add(rimMat, place(cyl(rim, rim, section * 1.4, 56, true), 0, 0, 0, 0, 0, PI / 2));
   b.add(m.alloy, disc(0.048, 0.162));
   for (const side of sides) {
-    const x = side * section * 0.64;
-    b.add(m.trim, ring(rim, 0.011, x));
+    const x = side * section * 0.7;
+    b.add(rimMat, ring(rim, 0.011, x));
     b.add(m.alloy, ring(rim + 0.005, 0.003, x + side * 0.01));
+    if (street) {
+      // 五对分叉铸铝轮辐。
+      for (let i = 0; i < 5; i++) {
+        const a = 2 * PI * i / 5;
+        b.add(m.paint, rod([side * 0.016, 0.031, 0], [side * 0.012, 0.12, 0], 0.016).rotateX(a));
+        b.add(m.paint, rod([side * 0.012, 0.1, 0], [x * 0.58, 0.21, side * 0.05], 0.011).rotateX(a));
+      }
+      continue;
+    }
     for (let i = 0; i < 20; i++) {
       const a = i * PI / 10 + side * PI / 40;
       const h = a + (i % 2 ? -0.51 : 0.51);
@@ -230,22 +109,25 @@ function makeWheel(parent, front, m) {
         [side * 0.056, 0.041 * Math.sin(h), 0.041 * Math.cos(h)], 0.0023, 5));
     }
   }
-  const rotor = front ? 0.147 : 0.117;
-  const x = front ? -0.071 : 0.084;
-  b.add(m.steel, new THREE.RingGeometry(rotor - 0.034, rotor, 64).rotateY(PI / 2).translate(x, 0, 0));
-  for (let i = 0; i < 36; i++) {
-    const a = i * PI / 18;
-    b.add(m.black, disc(0.004, 0.002, x).translate(0, rotor - (i % 2 ? 0.011 : 0.022), 0).rotateX(a));
-    if (i % 6 === 0) {
-      b.add(m.alloy, place(box(0.009, rotor - 0.05, 0.021), x, rotor / 2, 0, 0.2).rotateX(a));
-      b.add(m.copper, disc(0.007, 0.013, x).translate(0, rotor - 0.034, 0.01).rotateX(a));
+  const rotor = front ? (street ? 0.155 : 0.147) : 0.117;
+  const offsets = front ? (street ? [-0.071, 0.071] : [-0.071]) : [0.084];
+  for (const x of offsets) {
+    b.add(m.steel, new THREE.RingGeometry(rotor - 0.034, rotor, 64).rotateY(PI / 2).translate(x, 0, 0));
+    for (let i = 0; i < 36; i++) {
+      const a = i * PI / 18;
+      b.add(m.black, disc(0.004, 0.002, x).translate(0, rotor - (i % 2 ? 0.011 : 0.022), 0).rotateX(a));
+      if (i % 6 === 0) {
+        b.add(m.alloy, place(box(0.009, rotor - 0.05, 0.021), x, rotor / 2, 0, 0.2).rotateX(a));
+        b.add(m.copper, disc(0.007, 0.013, x).translate(0, rotor - 0.034, 0.01).rotateX(a));
+      }
     }
   }
   b.build(wheel, 'rolling');
   return wheel;
 }
 
-function buildChassis(body, fork, m) {
+function buildChassis(body, fork, m, bike) {
+  const axle = bike.wheelbase / 2;
   const front = new Batch();
   for (const s of sides) {
     const x = s * 0.105;
@@ -268,7 +150,7 @@ function buildChassis(body, fork, m) {
   for (const s of sides) {
     const x = s * 0.126;
     b.add(m.alloy, rod([x, 0.29, 0.26], [x, 0.28, axle], 0.044));
-    b.add(m.steel, disc(0.025, 0.038, s * 0.152).translate(0, REAR_RADIUS, axle));
+    b.add(m.steel, disc(0.025, 0.038, s * 0.152).translate(0, bike.rearRadius, axle));
     b.add(m.trim, rod([x, 0.32, 0.765], [x, 0.718, 0.651], 0.022));
     const spring = [];
     for (let i = 0; i <= 90; i++) {
@@ -294,20 +176,6 @@ function buildChassis(body, fork, m) {
   b.add(m.trim, shell([[0.57, 0.52, 0.576, 0.083], [0.774, 0.59, 0.619, 0.101],
     [0.96, 0.524, 0.565, 0.106], [1.072, 0.4, 0.445, 0.097]]));
   b.build(body, 'chassis');
-}
-
-function lettering(parent, text, width, height, x, y, z, yaw = 0, pitch = 0) {
-  const [canvas, c] = makeCanvas(512, 128);
-  c.font = 'italic 900 108px Arial, sans-serif';
-  c.fillStyle = '#f4f7ff';
-  c.textAlign = 'center';
-  c.fillText(text, 256, 103, 489);
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(width, height),
-    new THREE.MeshStandardMaterial({ map: canvasTexture(canvas), alphaTest: 0.4, roughness: 0.48 }));
-  mesh.position.set(x, y, z);
-  mesh.rotation.set(pitch, yaw, 0, 'YXZ');
-  parent.add(mesh);
-  return mesh;
 }
 
 function buildFairing(body, m) {
@@ -401,7 +269,11 @@ function buildFairing(body, m) {
       b.add(m.steel, sphere(s * 0.091, y, z - 0.017, 0.009, 0.009, 0.006));
     }
   }
-  for (const mesh of b.build(body, 'fairing')) {
+  b.build(body, 'fairing');
+}
+
+function positionLights(body, m) {
+  body.traverse(mesh => {
     if (mesh.material === m.tail || mesh.material === m.led) {
       // 把合批后的局部原点移回各灯组中心，保留可查询的车头、车尾位置。
       mesh.name = mesh.material === m.tail ? 'tailLamp' : 'headLamp';
@@ -409,12 +281,18 @@ function buildFairing(body, m) {
       mesh.geometry.boundingBox.getCenter(mesh.position);
       mesh.geometry.center();
     }
-  }
+  });
 }
 
-function buildDisplay(body, m) {
+function buildDisplay(body, m, bike) {
   const dash = group(body, 'TFT', 0, 1.155, -0.588);
   dash.rotation.x = -0.49;
+  const street = bike.id === 'gsx8s';
+  if (street) {
+    dash.scale.setScalar(0.72);
+    dash.position.set(0, 1.053, -0.545);
+    dash.rotation.x = -0.64;
+  }
   const b = new Batch();
   b.add(m.black, rbox(0.237, 0.143, 0.035, 0.014));
   b.add(m.trim, place(rbox(0.247, 0.013, 0.055), 0, 0.071, 0.005));
@@ -430,7 +308,7 @@ function buildDisplay(body, m) {
   return ({ speed, rpm, offroad }) => {
     const kmh = Math.round(Math.abs(speed) * 3.6);
     const bars = Math.round(rpm / 250);
-    const gear = gearFor(speed);
+    const gear = gearFor(bike, speed);
     const key = [gear, kmh, bars, offroad].join();
     if (last === key) return;
     last = key;
@@ -439,9 +317,10 @@ function buildDisplay(body, m) {
     c.textAlign = 'left';
     c.font = 'italic 800 31px Arial';
     c.fillStyle = '#d8e4ed';
-    c.fillText('ZONTES', 20, 40);
-    c.fillStyle = '#ff9253';
-    c.fillText('368G', 406, 40);
+    c.fillText(bike.brand, 20, 40);
+    c.fillStyle = street ? '#51caff' : '#ff9253';
+    c.textAlign = 'right';
+    c.fillText(bike.model, 492, 40);
     for (let n = 0; n < 36; n++) {
       c.fillStyle = n >= bars ? '#213349' : n > 27 ? '#ff531f' : '#70dfff';
       c.fillRect(20 + n * 13.2, 62, 9, 24);
@@ -463,7 +342,7 @@ function buildDisplay(body, m) {
   };
 }
 
-function buildBars(bars, m, mirrorMat) {
+function buildBars(bars, m, mirrorMat, street) {
   const b = new Batch(), mirrors = [];
   b.add(m.trim, place(cyl(0.041, 0.048, 0.15), 0, -0.074, 0));
   b.add(m.alloy, rbox(0.149, 0.036, 0.076, 0.009));
@@ -475,9 +354,11 @@ function buildBars(bars, m, mirrorMat) {
     for (let i = 0; i < 3; i++) b.add(i === 1 && s > 0 ? m.red : m.alloy, place(rbox(0.029, 0.012, 0.012), s * 0.23, 0.093 - i * 0.016, 0.086));
     b.add(m.black, disc(0.023, 0.135, x).translate(0, 0.074, 0.067));
     b.add(m.steel, rod([s * 0.211, 0.075, 0.023], [s * 0.384, 0.073, 0.003], 0.007));
-    b.add(m.trim, pipe([[s * 0.191, 0.073, 0.038], [s * 0.267, 0.073, -0.05], [s * 0.423, 0.074, -0.049], [s * 0.413, 0.074, 0.076], [x, 0.074, 0.076]], 0.013, 6));
-    b.add(m.paint, place(rbox(0.211, 0.094, 0.058), s * 0.328, 0.086, -0.045, 0.15, -s * 0.12, s * 0.086));
-    b.add(m.alloy, place(rbox(0.163, 0.015, 0.061), s * 0.329, 0.087, -0.046, 0.15, -s * 0.12, s * 0.086));
+    if (!street) {
+      b.add(m.trim, pipe([[s * 0.191, 0.073, 0.038], [s * 0.267, 0.073, -0.05], [s * 0.423, 0.074, -0.049], [s * 0.413, 0.074, 0.076], [x, 0.074, 0.076]], 0.013, 6));
+      b.add(m.paint, place(rbox(0.211, 0.094, 0.058), s * 0.328, 0.086, -0.045, 0.15, -s * 0.12, s * 0.086));
+      b.add(m.alloy, place(rbox(0.163, 0.015, 0.061), s * 0.329, 0.087, -0.046, 0.15, -s * 0.12, s * 0.086));
+    }
     b.add(m.trim, pipe([[s * 0.209, 0.068, 0.023], [s * 0.244, 0.137, -0.033], [s * 0.372, 0.264, -0.073]], 0.01, 7));
     const mirror = group(bars, s < 0 ? 'mirrorLeft' : 'mirrorRight', s * 0.385, 0.277, -0.079);
     mirror.rotation.set(-0.19, -s * 0.38, s * 0.156, 'YXZ');
@@ -495,135 +376,36 @@ function buildBars(bars, m, mirrorMat) {
   return mirrors;
 }
 
-// 肘、膝连接两段带护具的衣袖和裤腿，手套随车把，低速时左脚落地。
-function buildRider(body, bars, m) {
-  const rider = group(body, 'rider');
-  const b = new Batch();
-  const torso = group(rider, 'jacket', 0, 0.892, 0.241);
-  const jacket = shell([[-0.075, -0.11, 0.136, 0.159], [0.003, -0.134, 0.147, 0.18],
-    [0.141, -0.109, 0.132, 0.147], [0.296, -0.132, 0.14, 0.178],
-    [0.397, -0.124, 0.119, 0.21], [0.451, -0.089, 0.085, 0.176], [0.465, -0.076, 0.069, 0.098]]);
-  b.add(m.fabric, jacket.rotateX(-PI / 2));
-  b.add(m.black, place(rbox(0.336, 0.053, 0.261, 0.025), 0, 0.062, -0.013));
-  b.add(m.black, place(cyl(0.078, 0.109, 0.169), 0, 0.472, 0));
-  // 分片背甲和反光嵌条
-  b.add(m.black, place(rbox(0.253, 0.308, 0.08, 0.04), 0, 0.261, 0.112));
-  b.add(m.seat, place(rbox(0.196, 0.213, 0.049), 0, 0.253, 0.139));
-  for (let i = 0; i < 4; i++) {
-    b.add(m.black, place(rbox(0.139 + i * 0.007, 0.019, 0.009), 0, 0.167 + i * 0.031, 0.164));
-  }
-  b.add(m.trim, place(rbox(0.112, 0.028, 0.021), 0, 0.066, 0.117));
-  for (const s of sides) {
-    b.add(m.black, place(rbox(0.035, 0.321, 0.067), s * 0.124, 0.273, 0.104, 0, 0, -s * 0.168));
-    b.add(m.ivory, rod([0, 0.316, 0.168], [s * 0.102, 0.35, 0.158], 0.008));
-    b.add(m.red, rod([0, 0.29, 0.167], [s * 0.067, 0.312, 0.165], 0.006));
-  }
-  b.build(torso, 'ridingSuit');
-  const helmet = group(torso, 'helmet', 0, 0.61, -0.017);
-  b.add(m.black, sphere(0, -0.023, -0.003, 0.133, 0.135, 0.151));
-  b.add(m.ivory, sphere(0, 0.008, 0.007, 0.14, 0.15, 0.153));
-  b.add(m.lens, sphere(0, 0, -0.058, 0.146, 0.104, 0.146));
-  b.add(m.trim, place(rbox(0.223, 0.061, 0.167, 0.03), 0, -0.091, -0.115, -0.21));
-  b.add(m.ivory, shell([[-0.234, 0.076, 0.09, 0.079], [-0.158, 0.092, 0.112, 0.129],
-    [-0.042, 0.088, 0.126, 0.119], [0.032, 0.063, 0.112, 0.097]]));
-  b.add(m.trim, place(rbox(0.204, 0.036, 0.061), 0, 0.074, 0.119, 0.34));
-  b.add(m.black, place(rbox(0.11, 0.038, 0.026), 0, -0.047, 0.146, -0.34));
-  for (const s of sides) {
-    b.add(m.trim, disc(0.043, 0.012, s * 0.14).translate(0, -0.008, -0.018));
-    b.add(m.alloy, disc(0.022, 0.015, s * 0.142).translate(0, -0.008, -0.018));
-    b.add(m.red, pipe([[s * 0.137, 0.018, 0.042], [s * 0.106, 0.014, 0.113], [s * 0.04, 0.005, 0.155], [0, 0.003, 0.158]], 0.009, 6));
-    b.add(m.black, place(rbox(0.034, 0.023, 0.106, 0.011), s * 0.053, 0.142, 0.018, 0.19));
-  }
-  b.build(helmet, 'fullFace');
-
-  const up = new THREE.Vector3(0, 1, 0), delta = new THREE.Vector3();
-  function limb(name, top, bottom, material, stripe) {
-    const node = group(body, name);
-    b.add(material, cyl(top, bottom, 1, 12));
-    b.add(material, sphere(0, 0.5, 0, top, 0.145, top));
-    b.add(m.black, sphere(0, -0.5, 0, bottom * 1.05, 0.157, bottom * 1.05));
-    if (name === 'thigh') {
-      const armor = bottom * 1.08;
-      b.add(m.trim, sphere(0, -0.46, -0.038, armor, 0.212, 0.057));
-      b.add(m.black, place(cyl(top * 0.97, top * 0.96, 0.09), 0, 0.04));
-    }
-    if (stripe) {
-      b.add(m.ivory, place(cyl(top * 1.025, top * 1.025, 0.056), 0, 0.201));
-      b.add(m.red, place(cyl(top * 1.022, top * 1.022, 0.087), 0, 0.115));
-    }
-    b.build(node, name);
-    return (a, end, visible) => {
-      node.visible = visible;
-      if (!visible) return;
-      node.position.lerpVectors(a, end, 0.5);
-      node.scale.y = delta.subVectors(a, end).length();
-      node.quaternion.setFromUnitVectors(up, delta.normalize());
-    };
-  }
-  const limbs = sides.map(s => {
-    const sleeve = limb('sleeve', 0.084, 0.063, m.fabric, true);
-    const cuff = limb('cuff', 0.068, 0.048, m.black);
-    const thigh = limb('thigh', 0.105, 0.079, m.seat);
-    const shin = limb('shin', 0.079, 0.06, m.black);
-    const boot = group(rider, 'boot');
-    b.add(m.black, place(rbox(0.122, 0.103, 0.244, 0.045), 0, -0.027, -0.052));
-    b.add(m.trim, place(rbox(0.126, 0.03, 0.255, 0.014), 0, -0.074, -0.052));
-    b.add(m.trim, place(cyl(0.073, 0.063, 0.124), 0, 0.032));
-    for (const y of [0.018, 0.068]) {
-      b.add(m.black, place(cyl(0.076, 0.076, 0.022), 0, y));
-      b.add(m.alloy, place(rbox(0.009, 0.015, 0.04), s * 0.076, y, 0.008));
-    }
-    b.build(boot, 'boot');
-    const glove = group(bars, 'glove', s * 0.322, 0.081, 0.069);
-    b.add(m.black, place(rbox(0.11, 0.092, 0.129, 0.04), 0, 0.004, 0.013));
-    b.add(m.trim, place(rbox(0.092, 0.028, 0.052), 0, 0.044, 0.012));
-    b.build(glove, 'leather');
-    const hand = new THREE.Vector3(), elbow = hand.clone(), shoulder = hand.clone();
-    const hip = new THREE.Vector3(s * 0.119, 0.877, 0.213), knee = hip.clone();
-    return (down, cockpit) => {
-      shoulder.set(s * 0.19, 0.376, 0).applyQuaternion(torso.quaternion).add(torso.position);
-      hand.copy(glove.position).applyQuaternion(bars.quaternion).add(bars.position);
-      elbow.lerpVectors(shoulder, hand, 0.5);
-      elbow.x += s * 0.075;
-      elbow.y -= 0.102;
-      elbow.z += 0.038;
-      sleeve(shoulder, elbow, !cockpit);
-      cuff(elbow, hand, true);
-      const f = s < 0 ? down : 0;
-      knee.set(s * (0.191 + f * 0.087), 0.712 - f * 0.218, -0.103 + f * 0.155);
-      boot.position.set(s * (0.189 + f * 0.16), 0.428 - f * 0.338, -0.049 + f * 0.211);
-      boot.rotation.y = -s * (0.076 + f * 0.22);
-      thigh(hip, knee, !cockpit);
-      shin(knee, boot.position, !cockpit);
-    };
-  });
-  return ({ speed, steer, lean }, cockpit) => {
-    rider.visible = !cockpit;
-    const down = 1 - THREE.MathUtils.smoothstep(speed, 0.35, 2.3);
-    torso.rotation.set(-0.227 - Math.min(0.142, Math.abs(speed) * 0.005), 0, lean.roll * 0.08);
-    helmet.rotation.set(-torso.rotation.x - 0.06, -steer * 0.23, -lean.roll * 0.34);
-    for (const move of limbs) move(down, cockpit);
-  };
-}
-
-export function createVehicle(environment) {
+export function createVehicle(environment, bike) {
+  const street = bike.id === 'gsx8s';
+  const axle = bike.wheelbase / 2;
   const root = new THREE.Group();
-  root.name = 'Zontes 368G';
+  root.name = bike.brand + ' ' + bike.model;
   const body = group(root, 'body');
   root.userData.body = body;
   const m = materials();
+  if (street) {
+    m.paint.name = 'pearlCosmicBlue';
+    m.paint.color.setHex(0x0389ea);
+    m.paint.metalness = 0.25;
+  }
   // 漆面与镜片单独调反射强度，保持地形照明不变。
   for (const mat of [m.paint, m.lens, m.steel, m.alloy]) mat.envMap = environment;
-  const fork = group(root, 'steering', 0, FRONT_RADIUS, -axle);
-  const front = makeWheel(fork, true, m);
-  const rear = makeWheel(root, false, m);
-  rear.position.set(0, REAR_RADIUS, axle);
-  buildChassis(body, fork, m);
-  buildFairing(body, m);
+  const fork = group(root, 'steering', 0, bike.frontRadius, -axle);
+  const front = makeWheel(fork, true, m, bike);
+  const rear = makeWheel(root, false, m, bike);
+  rear.position.set(0, bike.rearRadius, axle);
+  if (street) buildSuzuki(body, fork, rear, m, bike);
+  else {
+    buildChassis(body, fork, m, bike);
+    buildFairing(body, m);
+  }
+  positionLights(body, m);
   const bars = group(body, 'bars', 0, 1.055, -0.389);
-  const display = buildDisplay(body, m);
-  const rider = buildRider(body, bars, m);
-  const eye = new THREE.Vector3(0, 1.526, 0.137);
+  if (street) bars.position.set(0, 0.962, -0.399);
+  const display = buildDisplay(body, m, bike);
+  const rider = buildRider(body, bars, m, street);
+  const eye = street ? new THREE.Vector3(0, 1.48, 0.074) : new THREE.Vector3(0, 1.526, 0.137);
   let cockpitState = false;
 
   function update(drive, cockpit) {
@@ -649,7 +431,7 @@ export function createVehicle(environment) {
   const mirrorMat = new THREE.MeshBasicMaterial({ map: mirrorTarget.texture, color: 0xe4ebef, fog: false, toneMapped: false });
   mirrorMat.name = 'liveMirror';
 
-  const liveMirrors = buildBars(bars, m, mirrorMat);
+  const liveMirrors = buildBars(bars, m, mirrorMat, street);
   let mirrorValid = false, mirrorDue = 0;
   const setLive = (on) => { for (const m of liveMirrors) m.visible = on; };
   /** 瞬移 / 重开后调用：下一次 renderMirrors 立即刷新 */
@@ -701,5 +483,5 @@ export function createVehicle(environment) {
     return first;
   }
 
-  return { root, eye, update, renderMirrors, invalidateMirrors, prewarmMirrors };
+  return { bike, root, eye, update, renderMirrors, invalidateMirrors, prewarmMirrors };
 }

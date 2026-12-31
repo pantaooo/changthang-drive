@@ -1,4 +1,4 @@
-import { gearFor } from './bike.js';
+import { bikes, gearFor } from './bike.js';
 import { roadX, roadY, LENGTH } from './route.js';
 
 const BASE_ALTITUDE = 4718;
@@ -7,9 +7,9 @@ const LIMIT_KMH = 100;
 const ARC_START = 135; // SVG 角度：0° 指向右，顺时针为正
 const ARC_SWEEP = 270;
 const PAD_LABELS = {
-  xbox: { a: 'A', x: 'X', y: 'Y', lt: 'LT', rt: 'RT', menu: 'Menu', view: 'View' },
-  ps: { a: '×', x: '□', y: '△', lt: 'L2', rt: 'R2', menu: 'Options', view: 'Create' },
-  shanwan: { a: '×', x: '□', y: '△', lt: 'L1/L2', rt: 'R1/R2', menu: 'Start', view: 'Select' },
+  xbox: { b: 'B', a: 'A', x: 'X', y: 'Y', lt: 'LT', rt: 'RT', menu: 'Menu', view: 'View' },
+  ps: { b: '○', a: '×', x: '□', y: '△', lt: 'L2', rt: 'R2', menu: 'Options', view: 'Create' },
+  shanwan: { b: '○', a: '×', x: '□', y: '△', lt: 'L1/L2', rt: 'R1/R2', menu: 'Start', view: 'Select' },
 };
 const TOAST_MS = 3200;
 
@@ -71,11 +71,28 @@ export function createUI(action, input) {
   const $ = (id) => document.getElementById(id);
   const root = $('ui');
   const el = Object.fromEntries(
-    ['altitude', 'btn-camera', 'btn-sound', 'notice', 'notice-text', 'dial', 'needle', 'speed', 'gear',
+    ['bike-brand', 'start-bikes', 'altitude', 'btn-camera', 'btn-sound', 'notice', 'notice-text', 'dial', 'needle', 'speed', 'gear',
       'turn', 'turn-text', 'remain', 'track', 'fill', 'car', 'keys', 'restore', 'pause', 'finish',
       'help', 'help-toggle', 'finish-alt', 'finish-time', 'finish-speed', 'loader', 'loader-title',
       'loader-text', 'reload', 'pad-keys', 'pad-toast', 'pad-toast-text', 'pad-note'].map((id) => [id, $(id)]),
   );
+  for (const picker of root.querySelectorAll('.bike-picker')) {
+    const label = document.createElement('span');
+    label.textContent = '座驾';
+    picker.append(label);
+    for (const bike of bikes) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.action = 'selectBike';
+      button.dataset.bike = bike.id;
+      button.textContent = bike.name;
+      button.title = bike.color;
+      button.style.setProperty('--paint', bike.swatch);
+      picker.append(button);
+    }
+  }
+  const choices = [...root.querySelectorAll('[data-bike]')];
+  let activeBike = null;
   const nodes = [...el.track.querySelectorAll('.node')];
   const hudParts = [...root.querySelectorAll('.hud, .touch, .restore')];
   const sweep = buildDial(el.dial);
@@ -152,7 +169,7 @@ export function createUI(action, input) {
       startS = null;
       driving = false;
     }
-    action(name);
+    action(name, button.dataset.bike);
     // 暂停菜单里的回正 / 隐藏界面：执行后直接回到画面
     if (overlay === 'pause' && (name === 'reset' || name === 'hud')) action('pause');
   });
@@ -265,6 +282,14 @@ export function createUI(action, input) {
     const speed = state.speed || 0;
     const kmh = Math.abs(speed) * 3.6;
 
+    if (activeBike !== state.bike) {
+      activeBike = state.bike;
+      setText(el['bike-brand'], activeBike.brand + ' · ' + activeBike.model);
+      for (const button of choices) {
+        button.setAttribute('aria-pressed', String(button.dataset.bike === activeBike.id));
+      }
+    }
+    el['start-bikes'].hidden = state.started || state.paused || state.finished;
     syncPad(state);
     showOverlay(state.finished ? 'finish' : state.paused ? 'pause' : null, state);
     refreshPadMessages();
@@ -285,7 +310,7 @@ export function createUI(action, input) {
     el.needle.setAttribute('transform', `rotate(${angleOf(shownKmh).toFixed(2)})`);
     sweep.setAttribute('stroke-dasharray', `${((clamp(shownKmh, 0, MAX_KMH) / MAX_KMH) * 100).toFixed(2)} 100`);
     setText(el.speed, Math.round(kmh));
-    setText(el.gear, gearFor(speed));
+    setText(el.gear, gearFor(state.bike, speed));
     el.gear.classList.toggle('reverse', speed < -0.3);
 
     // 海拔与路线
