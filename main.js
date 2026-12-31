@@ -218,9 +218,22 @@ function readGamepad(dt) {
 }
 
 // ---------------------------------------------------------------- 动作
+// 夜间（星夜光线）自动开启大灯；雨雪雾天加明显一点的光束体积感。
+function headlightBeam(a) {
+  if (!a || a.lightId !== 'night') return 0;
+  return a.weatherId === 'fog' ? 0.1 : a.weatherId === 'rain' ? 0.085 : a.weatherId === 'snow' ? 0.075 : 0.02;
+}
+function syncHeadlight(v) {
+  v?.setHeadlight?.(atmosphere?.lightId === 'night', headlightBeam(atmosphere));
+}
+
 // 每款车按需建模一次，切换时只把当前座驾放入场景。
 function getVehicle(bike) {
-  if (!garage.has(bike)) garage.set(bike, createVehicle(scene.environment, bike));
+  if (!garage.has(bike)) {
+    const next = createVehicle(scene.environment, bike);
+    syncHeadlight(next);
+    garage.set(bike, next);
+  }
   return garage.get(bike);
 }
 
@@ -651,7 +664,7 @@ function applyAtmosphere() {
   envTex = createEnvironment(canvas);
   scene.environment = envTex;
   scene.environmentIntensity = a.envIntensity;
-  // 车库里已建好的车共用同一张环境贴图
+  // 车库里已建好的车共用同一张环境贴图，并按当前光线同步大灯
   for (const v of garage.values()) {
     v.root.traverse((o) => {
       if (!o.isMesh) return;
@@ -659,6 +672,7 @@ function applyAtmosphere() {
         if (mat && mat.envMap) mat.envMap = envTex;
       }
     });
+    syncHeadlight(v);
   }
 
   orientSun(a.sunDir);
@@ -834,6 +848,7 @@ async function boot() {
       get atmosphere() { return atmosphere; },
       get sun() { return sun; },
       get hemi() { return hemi; },
+      get headlight() { return vehicle.headlight; },
     };
     return;
   }

@@ -743,6 +743,7 @@ try {
             camp: !!g.props.group.getObjectByName('camp-tents'),
             glow: !!g.props.group.getObjectByName('camp-glow'),
             light: g.light, weather: g.weather,
+            headlight: g.headlight.active,
             stored: localStorage.getItem('changthang.route'),
             obstacles: g.obstacles.length,
           };
@@ -759,6 +760,7 @@ try {
         if (id === 'xueshan') assert(r.light === 'golden' && r.weather === 'clear', `雪山垭口自动档 ${r.light}/${r.weather}`);
         else if (id === 'camp') assert(r.light === 'night' && r.weather === 'clear', `星空营地自动档 ${r.light}/${r.weather}`);
         else assert(r.light === 'day' && r.weather === 'clear', `路段 ${id} 默认大气 ${r.light}/${r.weather}`);
+        assert(r.headlight === (id === 'camp'), `路段 ${id} 夜间大灯状态错误：${r.headlight}`);
       }
       await page.evaluate(async () => { await window.game.selectRoute('beian'); window.game.reset(0); });
       return `${ids.length} 条路段`;
@@ -803,6 +805,47 @@ try {
       assert(r.golden.light === 'golden' && r.golden.sun > r.base.sun && !r.golden.rain && !r.golden.snow && r.golden.fog > r.base.fog, `日照金山参数异常：${JSON.stringify(r.golden)}`);
       assert(r.golden.pressed.length === 1 && r.golden.pressed[0] === 'golden', `日照金山按钮状态：${r.golden.pressed}`);
       assert(r.stored[0] === 'auto' && r.stored[1] === 'auto', `大气选择未写入本地存储：${r.stored}`);
+    });
+
+    await check('夜间自动大灯：星夜开启、白昼关闭、雨雾更亮、换车同步', async () => {
+      const r = await page.evaluate(() => {
+        const g = window.game;
+        g.selectLight('day');
+        g.selectWeather('clear');
+        g.step(1 / 60);
+        const day = { active: g.headlight.active, intensity: g.headlight.spot.intensity, visible: g.headlight.spot.visible, glow: g.headlight.glow.visible };
+        g.selectLight('night');
+        g.step(1 / 60);
+        const clear = { active: g.headlight.active, intensity: g.headlight.spot.intensity, visible: g.headlight.spot.visible, glow: g.headlight.glow.visible, beam: g.headlight.beam };
+        g.selectWeather('rain');
+        g.step(1 / 60);
+        const rain = { active: g.headlight.active, beam: g.headlight.beam };
+        g.selectWeather('fog');
+        g.step(1 / 60);
+        const fog = { active: g.headlight.active, beam: g.headlight.beam };
+        g.selectLight('day');
+        g.selectWeather('clear');
+        g.step(1 / 60);
+        const off = { active: g.headlight.active, intensity: g.headlight.spot.intensity, visible: g.headlight.spot.visible };
+        return { day, clear, rain, fog, off };
+      });
+      assert(!r.day.active && r.day.intensity === 0 && !r.day.visible && !r.day.glow, `白昼不应开大灯：${JSON.stringify(r.day)}`);
+      assert(r.clear.active && r.clear.intensity > 0 && r.clear.visible && r.clear.glow, `星夜未自动开灯：${JSON.stringify(r.clear)}`);
+      assert(r.rain.active && r.rain.beam > r.clear.beam && r.fog.beam > r.clear.beam, `雨雾光束未增强：${JSON.stringify({ clear: r.clear.beam, rain: r.rain.beam, fog: r.fog.beam })}`);
+      assert(!r.off.active && r.off.intensity === 0 && !r.off.visible, `切回白昼应关灯：${JSON.stringify(r.off)}`);
+
+      const swapped = await page.evaluate(() => {
+        const g = window.game;
+        g.selectLight('night');
+        g.action('pause');
+        g.action('selectBike', '450sr');
+        const sport = { name: g.car.name, active: g.headlight.active, intensity: g.headlight.spot.intensity };
+        g.action('pause');
+        g.action('selectBike', '368g');
+        g.selectLight('auto');
+        return { sport };
+      });
+      assert(swapped.sport.name.includes('450SR') && swapped.sport.active && swapped.sport.intensity > 0, `夜间换车大灯未同步：${JSON.stringify(swapped.sport)}`);
     });
 
     await check('选择器按钮点击：起点与暂停菜单生效', async () => {

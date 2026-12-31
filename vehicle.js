@@ -394,6 +394,105 @@ function buildBars(bars, m, mirrorMat, handGuards, style) {
   return mirrors;
 }
 
+let glowTexture = null;
+function getGlowTexture() {
+  if (glowTexture) return glowTexture;
+  const [canvas, c] = makeCanvas(128, 128);
+  const g = c.createRadialGradient(64, 64, 0, 64, 64, 64);
+  g.addColorStop(0, 'rgba(255,250,235,1)');
+  g.addColorStop(0.22, 'rgba(255,242,214,0.62)');
+  g.addColorStop(0.55, 'rgba(255,232,198,0.16)');
+  g.addColorStop(1, 'rgba(255,224,180,0)');
+  c.fillStyle = g;
+  c.fillRect(0, 0, 128, 128);
+  glowTexture = canvasTexture(canvas);
+  return glowTexture;
+}
+
+/** 大灯：聚光灯照亮前方路面 + 灯芯光晕 + 雨雾雪中可见的柔和光束；由主程序按夜晚自动开关。 */
+function buildHeadlight(root, lampPos) {
+  const pos = lampPos.clone();
+  pos.y += 0.02;
+  pos.z -= 0.07;
+
+  const spot = new THREE.SpotLight(0xfff1d8, 0, 48, 0.56, 0.8, 2);
+  spot.name = 'headlightSpot';
+  spot.position.copy(pos);
+  spot.target.position.set(0, -0.6, -13);
+  spot.visible = false;
+
+  const beamLength = 20;
+  const beamGeo = new THREE.CylinderGeometry(2.6, 0.055, beamLength, 24, 1, true);
+  beamGeo.rotateX(-PI / 2);
+  beamGeo.translate(0, 0, -beamLength / 2);
+  const beamMat = new THREE.ShaderMaterial({
+    uniforms: { uColor: { value: new THREE.Color(0xfff0d6) }, uOpacity: { value: 0 } },
+    vertexShader: /* glsl */`
+      varying float vT;
+      varying vec3 vN, vView;
+      void main() {
+        vT = clamp(-position.z / ${beamLength.toFixed(1)}, 0.0, 1.0);
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        vN = normalize(normalMatrix * normal);
+        vView = normalize(-mv.xyz);
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: /* glsl */`
+      uniform vec3 uColor;
+      uniform float uOpacity;
+      varying float vT;
+      varying vec3 vN, vView;
+      void main() {
+        float edge = pow(1.0 - abs(dot(normalize(vN), normalize(vView))), 1.5);
+        float fade = smoothstep(0.0, 0.08, vT) * (1.0 - smoothstep(0.25, 1.0, vT));
+        float a = uOpacity * fade * (0.35 + edge * 0.65);
+        gl_FragColor = vec4(uColor, a);
+        #include <colorspace_fragment>
+      }`,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    fog: false,
+  });
+  const beam = new THREE.Mesh(beamGeo, beamMat);
+  beam.name = 'headlightBeam';
+  beam.position.copy(lampPos);
+  beam.position.z -= 0.05;
+  beam.rotation.x = -0.1;
+  beam.visible = false;
+  beam.frustumCulled = false;
+
+  const glow = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: getGlowTexture(), color: 0xfff4de, transparent: true, opacity: 0.85,
+    blending: THREE.AdditiveBlending, depthWrite: false, fog: false,
+  }));
+  glow.name = 'headlightGlow';
+  glow.position.copy(pos);
+  glow.position.z -= 0.05;
+  glow.scale.set(0.72, 0.72, 1);
+  glow.visible = false;
+
+  root.add(spot, spot.target, beam, glow);
+  const api = {
+    active: false,
+    intensity: 0,
+    beam: 0,
+    spot,
+    glow,
+    set(on, strength = 0.06) {
+      api.active = !!on;
+      api.beam = on ? Math.max(0, strength) : 0;
+      spot.intensity = on ? 780 : 0;
+      spot.visible = !!on;
+      glow.visible = !!on;
+      beam.visible = !!on && api.beam > 0.001;
+      beamMat.uniforms.uOpacity.value = api.beam;
+    },
+  };
+  return api;
+}
+
 export function createVehicle(environment, bike) {
   const street = bike.style === 'street';
   const compact = bike.style === 'compact';
@@ -436,6 +535,8 @@ export function createVehicle(environment, bike) {
     buildFairing(body, m);
   }
   positionLights(body, m);
+  const lampMesh = body.getObjectByName('headLamp');
+  const headlight = buildHeadlight(root, lampMesh ? lampMesh.position : new THREE.Vector3(0, 0.85, -0.85));
   const bars = group(body, 'bars', 0, 1.055, -0.389);
   if (street) bars.position.set(0, 0.962, -0.399);
   if (compact) bars.position.set(0, 0.962, -0.341);
@@ -451,7 +552,7 @@ export function createVehicle(environment, bike) {
     front.rotation.x = -drive.frontSpin;
     rear.rotation.x = -drive.wheelSpin;
     bars.rotation.y = fork.rotation.y = -drive.wheelAngle;
-    m.tail.emissiveIntensity = drive.brake ? 3.2 : 0.46;
+    m.tail.emissiveIntensity = drive.brake ? 3.2 : headlight.active ? 1.05 : 0.46;
     m.tail.emissive.setHex(drive.brake ? 0xff2510 : 0xff0301);
     if (cockpitState !== cockpit) {
       cockpitState = cockpit;
@@ -522,5 +623,5 @@ export function createVehicle(environment, bike) {
     return first;
   }
 
-  return { bike, root, eye, update, renderMirrors, invalidateMirrors, prewarmMirrors };
+  return { bike, root, eye, update, renderMirrors, invalidateMirrors, prewarmMirrors, headlight, setHeadlight: headlight.set };
 }
