@@ -14,7 +14,8 @@ import { engineRpm } from './bike.js';
 const ROAD_HALF = 3.8;
 const MOUNTAIN_LIMIT = 11;
 const DEEP_WATER = 0.82;
-const S_MIN = -8, S_MAX = LENGTH + 6;
+const S_MIN = -8;
+const sMax = () => LENGTH + 6; // 随当前路段长度变化
 const V_MAX = 31.2;                     // ~110 km/h
 const V_OFF = 12;                       // shoulder cruising limit
 const V_REV = 1.45; // walking backwards
@@ -130,7 +131,7 @@ export function createDrive(scene, vehicle, obstacles = []) {
   function bounds(dt) {
     const s = -z;
     if (s < S_MIN) { z = -S_MIN; removeVelocity(0, 1, 0); }
-    else if (s > S_MAX) { z = -S_MAX; removeVelocity(0, -1, 0); }
+    else if (s > sMax()) { z = -sMax(); removeVelocity(0, -1, 0); }
     const center = roadX(-z), off = x - center;
     if (off < -MOUNTAIN_LIMIT || off > LAKE_LIMIT) {
       const side = Math.sign(off), m = roadSlope(-z), len = Math.hypot(1, m);
@@ -154,9 +155,9 @@ export function createDrive(scene, vehicle, obstacles = []) {
       const w = water.swimmer;
       const drift = 4.8 * (Math.exp(-2 * w.age) - Math.exp(-2 * (w.age + dt)));
       x += w.driftX * drift;
-      z = clamp(z + w.driftZ * drift, -S_MAX, -S_MIN);
+      z = clamp(z + w.driftZ * drift, -sMax(), -S_MIN);
       water.depth = depthAt(x, z);
-      swim(w, dt, gas, back, want, -S_MAX, -S_MIN);
+      swim(w, dt, gas, back, want, -sMax(), -S_MIN);
       w.distance = Math.hypot(x - w.x, z - w.z);
       w.bearing = wrap(Math.atan2(x - w.x, w.z - z) - w.yaw);
       if (w.age > 1.15 && w.distance < 1.45) {
@@ -255,7 +256,7 @@ export function createDrive(scene, vehicle, obstacles = []) {
     water.depth = depthAt(x, z);
     if (water.depth === 0) water.returning = false;
     if (water.depth >= DEEP_WATER && !water.returning) {
-      water.swimmer = fallIn(x, z, h, drive.speed, -S_MAX, -S_MIN);
+      water.swimmer = fallIn(x, z, h, drive.speed, -sMax(), -S_MIN);
       stopMotion();
       return;
     }
@@ -342,7 +343,7 @@ export function createDrive(scene, vehicle, obstacles = []) {
   }
 
   function reset(s = 0, ashore = false) {
-    s = clamp(Number.isFinite(s) ? s : 0, S_MIN, S_MAX);
+    s = clamp(Number.isFinite(s) ? s : 0, S_MIN, sMax());
     x = ashore ? shoreX(s, obstacles) : roadX(s);
     z = -s;
     h = ashore ? -Math.PI / 2 : roadHeading(s);
@@ -383,8 +384,8 @@ export function createDrive(scene, vehicle, obstacles = []) {
     }
     line(rings, 0xff3344);
     const edges = [], limits = [];
-    for (let s = S_MIN; s < S_MAX; s += 4) {
-      const s1 = Math.min(S_MAX, s + 4);
+    for (let s = S_MIN; s < sMax(); s += 4) {
+      const s1 = Math.min(sMax(), s + 4);
       for (const [off, out] of [[-ROAD_HALF, edges], [ROAD_HALF, edges], [-MOUNTAIN_LIMIT, limits], [LAKE_LIMIT, limits]]) {
         const ax = roadX(s) + off, bx = roadX(s1) + off;
         out.push(ax, ground(ax, -s) + 0.12, -s, bx, ground(bx, -s1) + 0.12, -s1);

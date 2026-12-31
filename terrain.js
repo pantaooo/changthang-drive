@@ -10,7 +10,7 @@
 //   scree_diff              brown_mud_rocks_01
 
 import * as THREE from 'three';
-import { roadX, roadY, LENGTH } from './route.js';
+import { roadX, roadY, LENGTH, TERRAIN } from './route.js';
 
 /* ------------------------------------------------------------------ 噪声 */
 
@@ -98,69 +98,94 @@ const ROAD_HALF = 3.8;
 
 /** 右侧近岸湖岸线到路中心的距离 */
 function shoreDist(s, ry) {
-  return Math.max(17, 24 + ry * 2.1 + noise(s / 240, 0.5) * 30 + noise(s / 75, 9.1) * 13);
+  if (!TERRAIN.right.lake) return 1e6;
+  const SH = TERRAIN.shore;
+  return Math.max(SH.min, SH.base + ry * SH.ry + noise(s / 240, 0.5) * SH.wob + noise(s / 75, 9.1) * SH.detail);
 }
 
 /** 远岸距离 */
 function farShore(s) {
-  return 640 + noise(s / 620, 1.7) * 230 + noise(s / 170, 4.1) * 80;
+  const F = TERRAIN.farShore;
+  return F.base + noise(s / 620, 1.7) * F.wob + noise(s / 170, 4.1) * F.detail;
 }
 
 function leftLand(s, q, x, z, ry) {
+  const L = TERRAIN.left;
+  const pass = TERRAIN.pass;
   let y = ry - 0.3 * gauss(q - 5.6, 1.1);
-  y += smooth(7, 70, q) * 4.5 + smooth(60, 260, q) * 7;
+  y += smooth(7, 70, q) * 4.5 * L.rise + smooth(60, 260, q) * 7 * L.rise;
+
+  // 峡谷绝壁：紧贴路肩抬起的陡峭岩壁
+  if (L.cliff > 0) {
+    const wall = smooth(8, 26, q) * (1 - 0.35 * smooth(70, 190, q));
+    const crag = ridged(x / 38, z / 38, 3) * 0.55 + noise(x / 12, z / 12) * 0.1;
+    y += L.cliff * wall * (11 + crag * 26 + Math.max(0, noise(x / 62 + 5, z / 62)) * 15);
+  }
 
   // 路堑陡坎
-  const bank = smooth(0.0, 0.5, noise(s / 90, 7.3));
+  const bank = smooth(0.0, 0.5, noise(s / 90, 7.3)) * L.bank;
   if (bank > 0) y += bank * smooth(7, 14, q + noise(x / 6, z / 6) * 2.5) * 2.8;
 
   // 近中景山嘴
   if (q > 14) {
     const r = ridged(x / 85, z / 85, 4);
-    y += smooth(14, 75, q) * (1 - 0.5 * smooth(150, 300, q)) * Math.max(0, r - 0.26) * 21 *
+    y += smooth(14, 75, q) * (1 - 0.5 * smooth(150, 300, q)) * Math.max(0, r - 0.26) * 21 * L.relief *
       smooth(-0.55, 0.4, noise(x / 190 + 4, z / 190));
   }
   // 中景小山（层次），高度受控，不挡远处雪山
   if (q > 110) {
-    y += smooth(120, 270, q) * (smooth(-0.35, 0.6, fbm(x / 230, z / 230, 3)) * 31 + ridged(x / 115, z / 115, 4) * 12);
+    y += smooth(120, 270, q) * L.mid * (smooth(-0.35, 0.6, fbm(x / 230, z / 230, 3)) * 31 + ridged(x / 115, z / 115, 4) * 12);
   }
-  if (q > 380) y += smooth(380, 720, q) * ridged(x / 420 + 2, z / 420, 4) * 44;
+  if (q > 380) y += smooth(380, 720, q) * ridged(x / 420 + 2, z / 420, 4) * 44 * L.far;
 
   // 冲沟
   if (q > 10) {
     const wx = x / 37 + noise(x / 90, z / 90) * 0.8;
     const g = 1 - Math.abs(noise(wx, z / 37));
     const g2 = g * g * g;
-    y -= smooth(10, 40, q) * g2 * g2 * 1.7;
+    y -= smooth(10, 40, q) * g2 * g2 * 1.7 * L.gully;
   }
   // 起伏
   y += smooth(5.8, 11, q) * (fbm(x / 9, z / 9, 3) * 0.6 + noise(x / 2.1, z / 2.1) * 0.055);
   if (q > 12) y += smooth(12, 40, q) * fbm(x / 31, z / 31, 3) * 2.4;
 
   // 岩层台阶
-  if (q > 14) {
+  if (q > 14 && L.terrace > 0) {
     const rocky = smooth(0.02, 0.42, fbm(x / 75 + 11, z / 75, 2)) * smooth(14, 36, q);
     if (rocky > 0) {
       const off = noise(x / 46, z / 46) * 0.8 + noise(x / 11, z / 11) * 0.18;
       const t = y / 2.5 + off;
       const k = Math.floor(t);
       const terr = (k + smooth(0.52, 0.9, t - k) - off) * 2.5;
-      y = lerp(y, terr, rocky * 0.75);
+      y = lerp(y, terr, rocky * L.terrace);
     }
   }
   // 垭口
-  const pass = gauss(s - 2430, 230);
-  if (pass > 0.002) y += pass * smooth(8, 85, q) * (19 + noise(x / 40, z / 40) * 4);
+  if (pass.left > 0) {
+    const p = gauss(s - pass.s, pass.w);
+    if (p > 0.002) y += p * smooth(8, 85, q) * (pass.left + noise(x / 40, z / 40) * pass.left * 0.21);
+  }
   return y;
 }
 
 function rightLand(s, q, x, z, ry) {
+  const R = TERRAIN.right;
+  const SH = TERRAIN.shore;
+  const pass = TERRAIN.pass;
+  if (!R.lake) {
+    // 无湖区：右侧直接过渡到起伏荒原
+    let y = ry - 0.4;
+    y += smooth(5.5, 30, q) * (0.35 + Math.max(0, fbm(x / 38, z / 38, 3)) * 1.5 * R.plain + noise(x / 9, z / 9) * 0.14);
+    if (q > 40) y += smooth(40, 190, q) * R.plain * (Math.max(0, fbm(x / 120 + 2, z / 120, 3)) * 7 + ridged(x / 70, z / 70, 3) * 4.5);
+    if (q > 260) y += smooth(260, 760, q) * R.plain * ridged(x / 320, z / 320, 4) * 26;
+    return Math.max(y, 0.5 + 0.1 * noise(x / 5, z / 5));
+  }
   const sh = shoreDist(s, ry);
-  const wob = (fbm(x / 28, z / 28, 3) * 10 + noise(x / 7, z / 7) * 1.4) * smooth(7, 24, q);
+  const wob = (fbm(x / 28, z / 28, 3) * SH.wob + noise(x / 7, z / 7) * SH.detail) * smooth(7, 24, q);
   const qq = q + wob;
   const t = clamp((qq - 5.5) / (sh - 5.5), 0, 1);
   let y = (ry - 0.9) * Math.pow(1 - t, 1.7) + 0.9 * (1 - t);
-  if (qq > sh) y = -Math.min((qq - sh) * 0.055, 1.6) - smooth(sh + 18, sh + 130, qq) * 5;
+  if (qq > sh) y = -Math.min((qq - sh) * R.shoreDrop, R.shoreDepth) - smooth(sh + R.deepStart, sh + R.deepEnd, qq) * R.deepDrop;
   else {
     const m = smooth(6, 13, q) * (1 - smooth(sh * 0.7, sh, qq));
     if (m > 0) {
@@ -169,18 +194,23 @@ function rightLand(s, q, x, z, ry) {
     }
     y += smooth(5.6, 9, q) * noise(x / 2.3, z / 2.3) * 0.07 * (1 - t);
   }
-  const pass = gauss(s - 2430, 230);
-  if (pass > 0.002 && q < sh) y += pass * smooth(10, 38, q) * (1 - smooth(50, sh, q)) * 13;
+  if (pass.right > 0) {
+    const p = gauss(s - pass.s, pass.w);
+    if (p > 0.002 && q < sh) y += p * smooth(10, 38, q) * (1 - smooth(50, sh, q)) * pass.right;
+  }
 
-  if (q > 300) {
-    const F = farShore(s);
-    if (q > F - 80) {
-      let land = -6.6 + smooth(F - 80, F, q) * 6.6 + smooth(F - 6, F + 60, q) * 1.6;
-      if (q > F + 20) land += smooth(F + 20, F + 320, q) * (5 + Math.max(0, fbm(x / 280, z / 280, 3)) * 24);
-      if (q > F + 300) land += smooth(F + 300, F + 1000, q) * ridged(x / 430, z / 430, 4) * 40;
-      land += smooth(F, F + 40, q) * noise(x / 26, z / 26) * 0.9;
-      y = Math.max(y, land);
+  const F = farShore(s);
+  if (q > F - 80) {
+    let land = -6.6 + smooth(F - 80, F, q) * 6.6 + smooth(F - 6, F + 60, q) * 1.6;
+    if (q > F + 20) land += smooth(F + 20, F + 320, q) * (5 + Math.max(0, fbm(x / 280, z / 280, 3)) * 24) * R.farLand;
+    if (q > F + 300) land += smooth(F + 300, F + 1000, q) * ridged(x / 430, z / 430, 4) * 40 * R.farLand;
+    if (R.farWall > 0) {
+      // 河对岸的陡壁
+      land += smooth(F + 8, F + 62, q) * R.farWall *
+        (14 + ridged(x / 46, z / 46, 3) * 30 + Math.max(0, noise(x / 21 + 7, z / 21)) * 12);
     }
+    land += smooth(F, F + 40, q) * noise(x / 26, z / 26) * 0.9;
+    y = Math.max(y, land);
   }
   return y;
 }
@@ -211,7 +241,9 @@ function rawHeight(s, d, cosT, rx) {
 
 const S0 = -384;
 const CHUNK = 128;
-const NCHUNK = 28; // 覆盖 s ∈ [-384, 3200]
+// 覆盖 s ∈ [S0, S0 + NCHUNK * CHUNK]，把终点前后约 800 m 都铺出来；随路段长度变化。
+let NCHUNK = 28;
+const chunksFor = (length) => Math.ceil((length + 800 - S0) / CHUNK);
 
 function graded(segments) {
   const out = [segments[0][0]];
@@ -393,6 +425,8 @@ const vec3 M_SCREE = vec3(0.103, 0.079, 0.049);
 
 const TERRAIN_PARS = /* glsl */`
 uniform sampler2D tGround, tGroundN, tGravel, tGravelN, tSand, tRock, tRockN, tScree, tNoise;
+uniform vec3 uSunTint, uAmbTint;
+uniform float uWet, uSnow;
 varying vec3 vW;
 varying vec3 vNw;
 varying vec4 vData;
@@ -544,6 +578,20 @@ const TERRAIN_ALBEDO = /* glsl */`
     }
   }
 
+  // ---- 阵雨打湿路面 / 飘雪积白
+  if (uWet > 0.001) {
+    float wetM = uWet * mix(0.3, 1.0, roadW) * (1.0 - 0.65 * smoothstep(2.6, 0.5, vW.y));
+    col *= 1.0 - 0.34 * wetM;
+    gRough = mix(gRough, 0.26, wetM * roadW * 0.85);
+  }
+  if (uSnow > 0.001) {
+    float patchy = smoothstep(0.25, 0.75, vn(uv / 13.0 + 3.0) * 0.6 + vn(uv / 3.3) * 0.4);
+    float snowM = uSnow * smoothstep(0.5, 0.82, ng.y) * mix(0.4, 1.0, patchy) *
+      (1.0 - 0.8 * roadW) * smoothstep(3.0, 6.0, abs(lat));
+    col = mix(col, vec3(0.70, 0.76, 0.84) * (0.82 + 0.18 * n3), snowM);
+    gRough = mix(gRough, 0.72, snowM);
+  }
+
   diffuseColor.rgb = col;
   gNw = normalize(ng + vec3(bump.x, 0.0, -bump.y) * 0.85 + rockOff);
 }
@@ -565,9 +613,9 @@ vData = aData;`);
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = gRough;')
       .replace('#include <normal_fragment_maps>', 'normal = normalize((viewMatrix * vec4(gNw, 0.0)).xyz);')
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
-reflectedLight.directDiffuse *= vData.z * vec3(1.08, 0.99, 0.86);
+reflectedLight.directDiffuse *= vData.z * uSunTint;
 reflectedLight.directSpecular *= vData.z * 0.35;
-reflectedLight.indirectDiffuse *= vData.y * vec3(1.05, 0.99, 0.92);
+reflectedLight.indirectDiffuse *= vData.y * uAmbTint;
 reflectedLight.directDiffuse *= mix(1.0, vData.y, 0.45);`);
   };
   m.customProgramCacheKey = () => 'ct-terrain';
@@ -877,7 +925,7 @@ function scatterAll() {
   const out = new Scatter();
   const obstacles = [];
   const r = mulberry32(4242);
-  const S_MIN = -200, S_MAX = 2900;
+  const S_MIN = -200, S_MAX = LENGTH + 500;
   const chunkOf = (s) => Math.floor((s - S_MIN) / DETAIL);
   const at = (s, p) => {
     const f = roadFrame(s);
@@ -1016,8 +1064,8 @@ void main() {
 }`,
     fragmentShader: /* glsl */`
 uniform sampler2D tWave, tNoise, tPano;
-uniform float uTime, uHasPano;
-uniform vec3 uSun;
+uniform float uTime, uHasPano, uWave, uSpecScale, uGlowStrength, uGlowTight, uHaze;
+uniform vec3 uSun, uBodyTint, uReflTint, uSpecColor, uGlowColor, uHazeColor, uLapColor;
 varying vec3 vW;
 varying float vDepth;
 #include <common>
@@ -1028,11 +1076,17 @@ vec2 wave(vec2 p, float scale, vec2 vel) {
 }
 
 vec3 sky(vec3 d) {
+  vec3 c;
   if (uHasPano > 0.5) {
     vec2 uv = vec2(fract(0.5 + atan(d.x, -d.z) / 6.2831853), 0.5 + asin(clamp(d.y, -1.0, 1.0)) / 3.14159265);
-    return textureLod(tPano, uv, 1.0).rgb;
+    c = textureLod(tPano, uv, 1.0).rgb;
+  } else {
+    c = mix(vec3(0.52, 0.6, 0.66), vec3(0.09, 0.22, 0.45), pow(clamp(d.y, 0.0, 1.0), 0.5));
   }
-  return mix(vec3(0.52, 0.6, 0.66), vec3(0.09, 0.22, 0.45), pow(clamp(d.y, 0.0, 1.0), 0.5));
+  float s = max(dot(d, uSun), 0.0);
+  c += uGlowColor * (pow(s, uGlowTight) * uGlowStrength + pow(s, 8.0) * uGlowStrength * 0.22);
+  float h = smoothstep(0.28, -0.02, d.y);
+  return mix(c, uHazeColor, uHaze * h);
 }
 
 void main() {
@@ -1049,7 +1103,7 @@ void main() {
          + wave(vec2(p.y, -p.x), 3.4, vec2(-0.16, 0.34)) * 0.4
          + wave(p, 31.0, vec2(0.9, 0.5)) * 0.35
          + wave(p, 1.15, vec2(0.14, -0.09)) * 0.22 * (1.0 - smoothstep(25.0, 90.0, dist));
-  g *= 0.13 * wind * mix(1.0, 0.45, smoothstep(120.0, 700.0, dist));
+  g *= 0.13 * wind * uWave * mix(1.0, 0.45, smoothstep(120.0, 700.0, dist));
   vec3 n = normalize(vec3(-g.x, 1.0, -g.y));
 
   float ndv = max(dot(n, V), 0.02);
@@ -1064,8 +1118,9 @@ void main() {
   vec3 body = mix(vec3(0.07, 0.40, 0.31), vec3(0.004, 0.19, 0.215), smoothstep(0.15, 2.2, depth));
   body = mix(body, vec3(0.002, 0.082, 0.16), smoothstep(2.0, 6.0, depth + (shimmer - 0.5) * 2.0));
   body *= 0.9 + 0.22 * gust;
+  body *= uBodyTint;
 
-  vec3 refl = sky(R) * vec3(0.72, 0.87, 0.98);
+  vec3 refl = sky(R) * uReflTint;
   float a = clamp(smoothstep(0.0, 1.5, depth) * 0.86 + 0.08, 0.0, 0.95);
   a *= smoothstep(0.0, 0.07, depth);
   float Fe = F * smoothstep(0.0, 0.12, depth);
@@ -1076,13 +1131,14 @@ void main() {
   float spec = pow(max(dot(R, uSun), 0.0), 420.0) * 9.0;
   float spark = smoothstep(0.55, 0.95, texture2D(tNoise, p / 61.0 + uTime * 0.035).r * texture2D(tNoise, p / 47.0 - uTime * 0.028).g * 2.0);
   spec += pow(max(dot(R, uSun), 0.0), 40.0) * spark * 0.9;
-  col += vec3(1.0, 0.82, 0.55) * spec;
+  spec *= uSpecScale;
+  col += uSpecColor * spec;
   alpha = clamp(alpha + spec, 0.0, 1.0);
 
   // 岸线细浪亮边
   float lap = (1.0 - smoothstep(0.015, 0.11, depth)) * smoothstep(0.0, 0.015, depth)
             * smoothstep(0.35, 0.7, texture2D(tNoise, p / 140.0 + uTime * 0.01).r + 0.2 * sin(uTime * 1.4 + p.x * 0.3 + p.y * 0.2));
-  col = mix(col, vec3(0.62, 0.66, 0.6), lap * 0.55);
+  col = mix(col, uLapColor, lap * 0.55);
   alpha = max(alpha, lap * 0.45);
 
   gl_FragColor = vec4(col, alpha);
@@ -1095,7 +1151,8 @@ void main() {
 function buildWater(material) {
   const group = new THREE.Group();
   group.name = 'lake';
-  const offs = graded([[0, 36, 2], [36, 110, 3.5], [110, 260, 8], [260, 520, 16], [520, 1240, 36]]);
+  if (!TERRAIN.right.lake) return group;
+  const offs = graded([[0, 30, 2], [30, 110, 3.5], [110, 260, 8], [260, 520, 16], [520, 1240, 36]]);
   const ds = 4, nc = offs.length;
   for (let c = 0; c < NCHUNK; c++) {
     const rows = CHUNK / ds + 1;
@@ -1103,7 +1160,7 @@ function buildWater(material) {
     for (let i = 0; i < rows; i++) {
       const s = S0 + c * CHUNK + i * ds;
       for (let j = 0; j < nc; j++) {
-        const x = roadX(s) + 9 + offs[j], k = i * nc + j;
+        const x = roadX(s) + 5.5 + offs[j], k = i * nc + j;
         pos[k * 3] = x;
         pos[k * 3 + 1] = 0;
         pos[k * 3 + 2] = -s;
@@ -1135,24 +1192,41 @@ function buildWater(material) {
 
 const nextFrame = () => new Promise((res) => setTimeout(res, 0));
 
-export async function createTerrain(scene, assets, panorama) {
+// 贴图只解码一次，切换路段时复用；几何与材质每次重建。
+let cachedTex = null;
+async function sharedTextures(assets) {
+  if (cachedTex) return cachedTex;
   const [ground, groundN, gravel, gravelN, sand, rockT, rockN, scree] = await Promise.all([
     loadTex(assets, 'ground_diff.jpg', true), loadTex(assets, 'ground_nor.jpg', false),
     loadTex(assets, 'gravel.jpg', true), loadTex(assets, 'gravel_nor.jpg', false),
     loadTex(assets, 'sand_diff.jpg', true), loadTex(assets, 'rock_diff.jpg', true),
     loadTex(assets, 'rock_nor.jpg', false), loadTex(assets, 'scree_diff.jpg', true),
   ]);
-  const noiseTex = makeNoiseTex();
+  cachedTex = { ground, groundN, gravel, gravelN, sand, rockT, rockN, scree, noise: makeNoiseTex(), wave: makeWaveTex() };
+  return cachedTex;
+}
+
+/**
+ * 按当前 route 的 LENGTH / TERRAIN 生成一份完整地形（可反复调用）。
+ * 返回 { root, update, obstacles, setSky, setAtmosphere }。
+ */
+export async function createTerrain(scene, assets, panorama) {
+  const T = await sharedTextures(assets);
+  const { noise: noiseTex } = T;
   const uTime = { value: 0 };
+  const sunVec = (x, y, z) => ({ value: new THREE.Vector3(x, y, z) });
   const uniforms = {
-    tGround: { value: ground }, tGroundN: { value: groundN }, tGravel: { value: gravel }, tGravelN: { value: gravelN },
-    tSand: { value: sand }, tRock: { value: rockT }, tRockN: { value: rockN }, tScree: { value: scree },
+    tGround: { value: T.ground }, tGroundN: { value: T.groundN }, tGravel: { value: T.gravel }, tGravelN: { value: T.gravelN },
+    tSand: { value: T.sand }, tRock: { value: T.rockT }, tRockN: { value: T.rockN }, tScree: { value: T.scree },
     tNoise: { value: noiseTex }, uTime,
+    uSunTint: sunVec(1.08, 0.99, 0.86), uAmbTint: sunVec(1.05, 0.99, 0.92), uWet: { value: 0 }, uSnow: { value: 0 },
   };
 
   const root = new THREE.Group();
   root.name = 'terrain';
 
+  NCHUNK = chunksFor(LENGTH);
+  strips = null; // 路段切换：丢弃上一段的网格缓存
   const g = buildGrids();
   await nextFrame();
   for (const st of Object.values(g)) {
@@ -1203,10 +1277,17 @@ export async function createTerrain(scene, assets, panorama) {
 
   // 水面
   const pano = panorama || null;
-  const water = buildWater(makeWaterMaterial({
-    tWave: { value: makeWaveTex() }, tNoise: { value: noiseTex }, tPano: { value: pano },
+  const waterUniforms = {
+    tWave: { value: T.wave }, tNoise: { value: noiseTex }, tPano: { value: pano },
     uHasPano: { value: pano ? 1 : 0 }, uTime, uSun: { value: SUN.clone() },
-  }));
+    uWave: { value: TERRAIN.water?.wave ?? 1 },
+    uBodyTint: sunVec(1, 1, 1), uReflTint: sunVec(0.72, 0.87, 0.98),
+    uSpecColor: sunVec(1.0, 0.82, 0.55), uSpecScale: { value: 1 },
+    uGlowColor: sunVec(1.0, 0.92, 0.75), uGlowStrength: { value: 0.22 }, uGlowTight: { value: 180 },
+    uHazeColor: sunVec(0.62, 0.62, 0.62), uHaze: { value: 0 },
+    uLapColor: sunVec(0.62, 0.66, 0.6),
+  };
+  const water = buildWater(makeWaterMaterial(waterUniforms));
   root.add(water);
   root.updateMatrixWorld(true);
   scene.add(root);
@@ -1242,5 +1323,30 @@ export async function createTerrain(scene, assets, panorama) {
   init.updateMatrixWorld(true);
   update(0, init);
 
-  return { update, obstacles };
+  /** 换天空后让水面倒影跟上 */
+  function setSky(texture) {
+    waterUniforms.tPano.value = texture;
+    waterUniforms.uHasPano.value = texture ? 1 : 0;
+  }
+
+  /** 光线 / 天气改变：更新烘焙光照色调、雨雪与水面参数 */
+  function setAtmosphere(a) {
+    uniforms.uSunTint.value.fromArray(a.sunTint);
+    uniforms.uAmbTint.value.fromArray(a.ambTint);
+    uniforms.uWet.value = a.wet;
+    uniforms.uSnow.value = a.snow;
+    waterUniforms.uSun.value.copy(a.sunDir);
+    waterUniforms.uBodyTint.value.fromArray(a.water.body);
+    waterUniforms.uReflTint.value.fromArray(a.water.refl);
+    waterUniforms.uSpecColor.value.fromArray(a.water.spec);
+    waterUniforms.uSpecScale.value = a.water.specScale;
+    waterUniforms.uLapColor.value.fromArray(a.water.lap);
+    waterUniforms.uGlowColor.value.fromArray(a.glow.color);
+    waterUniforms.uGlowStrength.value = a.glow.strength;
+    waterUniforms.uGlowTight.value = a.glow.tight;
+    waterUniforms.uHazeColor.value.fromArray(a.hazeColor);
+    waterUniforms.uHaze.value = a.haze;
+  }
+
+  return { root, update, obstacles, setSky, setAtmosphere };
 }

@@ -2,7 +2,7 @@
 // 坐标：世界系 y 向上，前进方向 -Z，s = -z；lateral 为离路中心的横向偏移（右/湖侧为正）。
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { roadX, roadY, LENGTH } from './route.js';
+import { roadX, roadY, LENGTH, getRoute } from './route.js';
 import { heightAt } from './terrain.js';
 
 const CLEAR = 4.65;                       // 固体外缘到路中心的最小距离
@@ -495,6 +495,8 @@ export function createLandmarks(scene) {
   const stoneRecords = stoneVariants.map(() => []);
   const woodGeoms = [], wrapGeoms = [], slabGeoms = [], faceGeoms = [], postGeoms = [];
   const grassRecords = [];
+  const tentGeoms = [], glowGeoms = [];
+  let campLight = null, campBase = 0;
 
   const STONE_TONES = ['#77716a', '#625d57', '#8b8175', '#55534f', '#9a9184', '#6e655b'].map((c) => new THREE.Color(c));
   const WHITE_STONE = new THREE.Color('#e8e3d6');
@@ -817,11 +819,15 @@ export function createLandmarks(scene) {
     addCairn(3.2, -9.6, 0.62, 0.7, { slabs: [0.2] });
   });
 
+  // 地标里程按当前路段长度缩放，短路段也能完整出现
+  const U = LENGTH / 2400;
+
   // ② s≈720：中央高杆的伞形经幡 + 玛尼堆
   batch(() => {
-    const M = addPole(724, -11.6, 9.2, { thick: 1.5, baseR: 0.85 });
+    const st = Math.round(724 * U);
+    const M = addPole(st, -11.6, 9.2, { thick: 1.5, baseR: 0.85 });
     if (M) {
-      const c = roadPoint(724, -11.6);
+      const c = roadPoint(st, -11.6);
       for (let i = 0; i < 11; i++) {
         const a = (i / 11) * Math.PI * 2 + 0.2;
         const px = c.x + Math.cos(a) * 5.9, pz = c.z + Math.sin(a) * 6.6;
@@ -830,30 +836,30 @@ export function createLandmarks(scene) {
       }
       poleStreamers(M, [1, 2, 4, 0, 3]);
     }
-    addCairn(709, -8.6, 1.35, 1.8);
-    addCairn(734, -7.4, 0.7, 0.85, { slabs: [0] });
+    addCairn(Math.round(709 * U), -8.6, 1.35, 1.8);
+    addCairn(Math.round(734 * U), -7.4, 0.7, 0.85, { slabs: [0] });
   });
 
   // ③ s≈1550：层层长幡 + 一列立幡 + 湖侧矮玛尼堆
   batch(() => {
-    const A = addPole(1538, -7.2, 5.8);
-    const B = addPole(1570, -8.4, 6.4, { thick: 1.15 });
-    const C = addPole(1553, -19, 7.2, { thick: 1.2 });
+    const A = addPole(Math.round(1538 * U), -7.2, 5.8);
+    const B = addPole(Math.round(1570 * U), -8.4, 6.4, { thick: 1.15 });
+    const C = addPole(Math.round(1553 * U), -19, 7.2, { thick: 1.2 });
     for (let k = 0; k < 3; k++) link(A, 0.04 + k * 0.62, B, 0.05 + k * 0.7, { sag: 1.3 + k * 0.12, colorStart: k * 2 });
     link(A, 0.1, C, 0.1, { sag: 1.1 });
     link(C, 0.3, B, 0.2, { sag: 1.2 });
     link(C, 1.4, B, 1.5, { sag: 1.1 });
-    guy(A, 0.3, 1527, -8.5, { sag: 0.3 });
-    guy(C, 0.2, 1546, -25, { sag: 0.4 });
+    guy(A, 0.3, Math.round(1527 * U), -8.5, { sag: 0.3 });
+    guy(C, 0.2, Math.round(1546 * U), -25, { sag: 0.4 });
     // 竖幡：长幅单色布沿杆垂挂
     for (let i = 0; i < 4; i++) {
-      const P = addPole(1579 + i * 4.2, -6.4 - i * 0.55, 4.9 - i * 0.25, { baseR: 0.46, thick: 0.85 });
+      const P = addPole(Math.round((1579 + i * 4.2) * U), -6.4 - i * 0.55, 4.9 - i * 0.25, { baseR: 0.46, thick: 0.85 });
       if (!P) continue;
       addStreamer(P.at(0.08).add(V(0.17, 0, 0.03)), [2, 1, 4, 0][i], 3.1, 0.34);
       addStreamer(P.at(0.02), [4, 3, 2, 1][i], 0.65, 0.13);
     }
-    addCairn(1550, 8.2, 0.85, 0.95, { slabs: [0.1, -0.6] });
-    addCairn(1531, -10.2, 1.2, 1.5);
+    addCairn(Math.round(1550 * U), 8.2, 0.85, 0.95, { slabs: [0.1, -0.6] });
+    addCairn(Math.round(1531 * U), -10.2, 1.2, 1.5);
   });
 
   // ④ 终点经幡门
@@ -883,7 +889,9 @@ export function createLandmarks(scene) {
   });
 
   // ── 零星旧路桩（弯道外侧） ──
-  for (const [s, n] of [[168, 3], [455, 2], [985, 3], [1362, 2], [1890, 3], [2262, 2]]) {
+  for (const [base, n] of [[168, 3], [455, 2], [985, 3], [1362, 2], [1890, 3], [2262, 2]]) {
+    const s = Math.round(base * U);
+    if (s > LENGTH - 40) continue;
     const curv = roadX(s + 8) - 2 * roadX(s) + roadX(s - 8);
     const side = curv > 0 ? -1 : 1; // 右弯外侧在左
     for (let i = 0; i < n; i++) {
@@ -909,6 +917,64 @@ export function createLandmarks(scene) {
         addStone(V(px, heightAt(px, pz) + sc * 0.15, pz), sc, sc * 0.6, sc * 0.8, rnd() * 6);
       }
     }
+  }
+
+  // ── 星空营地：终点旁的帐篷、营火与暖灯 ──
+  if (getRoute()?.camp) {
+    const TENT_COLORS = [[0.76, 0.68, 0.52], [0.72, 0.52, 0.31], [0.62, 0.65, 0.56]];
+    const addTent = (s, lateral, w, h, l, tone) => {
+      const { x, z } = roadPoint(s, lateral);
+      const y = heightAt(x, z);
+      if (y < 0.35) return;
+      const rp = roadPoint(s, 0);
+      const yaw = Math.atan2(rp.x - x, rp.z - z);
+      const hw = w / 2, hl = l / 2;
+      const verts = [
+        -hw, 0, -hl, 0, h, -hl, 0, h, hl, -hw, 0, -hl, 0, h, hl, -hw, 0, hl,
+        hw, 0, -hl, 0, h, -hl, 0, h, hl, hw, 0, -hl, 0, h, hl, hw, 0, hl,
+        -hw, 0, -hl, hw, 0, -hl, 0, h, -hl,
+        -hw, 0, hl, hw, 0, hl, 0, h, hl,
+        -hw, 0, -hl, -hw, 0, hl, hw, 0, hl, -hw, 0, -hl, hw, 0, hl, hw, 0, -hl,
+      ];
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+      const col = [];
+      for (let i = 0; i < verts.length / 3; i++) col.push(...tone);
+      g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+      g.computeVertexNormals();
+      g.rotateY(yaw);
+      g.translate(x, y - 0.04, z);
+      tentGeoms.push(g);
+      // 门帘暖灯
+      const lx = x + Math.sin(yaw) * (hl + 0.22), lz = z + Math.cos(yaw) * (hl + 0.22);
+      const lamp = new THREE.SphereGeometry(0.085, 8, 6);
+      lamp.translate(lx, y + h * 0.52, lz);
+      glowGeoms.push(lamp);
+      scatterGrass(x, z, w * 0.8, w * 1.8, 14);
+    };
+    addTent(LENGTH - 5, 12.6, 2.3, 1.75, 2.9, TENT_COLORS[1]);
+    addTent(LENGTH + 2, 10.8, 2.5, 1.9, 3.2, TENT_COLORS[0]);
+    addTent(LENGTH + 8, 14.2, 2.1, 1.6, 2.7, TENT_COLORS[2]);
+    addTent(LENGTH + 3.5, 17.4, 1.9, 1.5, 2.4, TENT_COLORS[0]);
+    // 营火：一圈石头 + 余烬 + 一盏暖灯
+    const fire = roadPoint(LENGTH + 0.6, 13.8);
+    const fy = heightAt(fire.x, fire.z);
+    for (let i = 0; i < 11; i++) {
+      const a = (i / 11) * Math.PI * 2 + range(-0.1, 0.1);
+      const px = fire.x + Math.cos(a) * 0.56, pz = fire.z + Math.sin(a) * 0.56;
+      addStone(V(px, heightAt(px, pz) + 0.08, pz), range(0.14, 0.2), range(0.09, 0.13), range(0.12, 0.17), rnd() * 6);
+    }
+    const ember = new THREE.SphereGeometry(0.2, 9, 6);
+    ember.scale(1, 0.45, 1);
+    ember.translate(fire.x, fy + 0.12, fire.z);
+    glowGeoms.push(ember);
+    const flame = new THREE.ConeGeometry(0.15, 0.46, 7);
+    flame.translate(fire.x, fy + 0.36, fire.z);
+    glowGeoms.push(flame);
+    campLight = new THREE.PointLight(0xffa45a, 0, 26, 2);
+    campLight.position.set(fire.x, fy + 1.1, fire.z);
+    group.add(campLight);
+    scatterGrass(fire.x, fire.z, 1, 3, 22);
   }
 
   // ───────── 材质与合批 ─────────
@@ -972,6 +1038,8 @@ export function createLandmarks(scene) {
   merged(slabGeoms, new THREE.MeshStandardMaterial({ map: stoneTex, color: '#6b655d', roughness: 0.95 }), 'mani-slabs');
   merged(faceGeoms, new THREE.MeshStandardMaterial({ map: makeManiTexture(), roughness: 0.9 }), 'mani-inscriptions');
   merged(postGeoms, new THREE.MeshStandardMaterial({ map: makePostTexture(), roughness: 0.9 }), 'road-posts');
+  merged(tentGeoms, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, side: THREE.DoubleSide }), 'camp-tents');
+  merged(glowGeoms, new THREE.MeshBasicMaterial({ color: 0xffb768 }), 'camp-glow');
 
   // 枯草
   const grassGeom = makeGrassTuft(mulberry32(77));
@@ -1021,7 +1089,15 @@ export function createLandmarks(scene) {
   scene.add(group);
 
   return {
-    update(dt) { uniforms.uTime.value += Math.min(Math.max(dt || 0, 0), 0.1); },
+    update(dt) {
+      uniforms.uTime.value += Math.min(Math.max(dt || 0, 0), 0.1);
+      if (campLight) {
+        const t = uniforms.uTime.value;
+        campLight.intensity = campBase * (0.86 + 0.1 * Math.sin(t * 9.3) + 0.06 * Math.sin(t * 17.1 + 1.2));
+      }
+    },
+    setCampGlow(v) { campBase = v; },
     obstacles,
+    group,
   };
 }

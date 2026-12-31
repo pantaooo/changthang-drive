@@ -2,9 +2,10 @@
 // 坐标约定：s = -z，朝 -Z 前进，+X 为右；heading 从 -Z 向右为正（弧度），Object3D 偏航 = -heading。
 import * as THREE from 'three';
 import assets from 'game-assets';
-import { LENGTH } from './route.js';
+import { LENGTH, ROUTES, setRoute, getRoute } from './route.js';
 import { createTerrain, heightAt } from './terrain.js';
 import { createLandmarks } from './landmarks.js';
+import { LIGHTS, WEATHERS, resolveAtmosphere, prepareSkyBase, gradeSky, createWeather } from './atmosphere.js';
 import { bikes } from './bike.js';
 import { createVehicle } from './vehicle.js';
 import { createDrive } from './drive.js';
@@ -12,10 +13,8 @@ import { createGamepad } from './gamepad.js';
 import { createUI } from './ui.js';
 
 const SIM_DT = 1 / 60;
-const FINISH_S = LENGTH - 2;
-const SUN_DIR = new THREE.Vector3(-0.8, 0.53, 0.38).normalize();
 const SHADOW_SPAN = 50, SHADOW_MAP = 2048, SUN_DISTANCE = 80;
-const ENV_INTENSITY = 0.28;
+const DEFAULT_SUN_DIR = new THREE.Vector3(-0.8, 0.53, 0.38).normalize();
 
 const PIVOT_HEIGHT = 0.84;
 const COCKPIT_FOV = 73, COCKPIT_NEAR = 0.025, COCKPIT_PITCH = THREE.MathUtils.degToRad(-12);
@@ -41,13 +40,27 @@ const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
 const testMode = new URLSearchParams(location.search).has('test');
 const garage = new Map();
-const bikeKey = 'changthang.bike';
-function initialBike() {
-  try {
-    const id = localStorage.getItem(bikeKey);
-    return bikes.find(bike => bike.id === id) ?? bikes[0];
-  } catch { return bikes[0]; }
+const storeKey = {
+  bike: 'changthang.bike', route: 'changthang.route',
+  light: 'changthang.light', weather: 'changthang.weather',
+};
+function readKey(key, fallback = null) {
+  try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; }
 }
+function writeKey(key, value) {
+  try { localStorage.setItem(key, value); } catch { /* 禁用存储时仍可继续 */ }
+}
+function initialBike() {
+  const id = readKey(storeKey.bike);
+  return bikes.find(bike => bike.id === id) ?? bikes[0];
+}
+
+// 启动前先确定路段并初始化样条 / 地形参数，之后所有模块读到的 LENGTH 都随之变化。
+const initialRoute = ROUTES.find((r) => r.id === readKey(storeKey.route)) ?? ROUTES[0];
+setRoute(initialRoute.id);
+let route = getRoute();
+let lightChoice = LIGHTS.some((l) => l.id === readKey(storeKey.light)) ? readKey(storeKey.light) : 'auto';
+let weatherChoice = WEATHERS.some((w) => w.id === readKey(storeKey.weather)) ? readKey(storeKey.weather) : 'auto';
 
 const canvas = document.querySelector('#view');
 const input = { gas: false, back: false, left: false, right: false, hand: false };
@@ -56,7 +69,11 @@ const state = {
   started: false, seconds: 0,
 };
 
-let renderer, scene, camera, sky, sun, vehicle, drive, land, props;
+let renderer, scene, camera, sky, sun, hemi, vehicle, drive, land, props, weatherFx;
+const obstacles = [];
+let skyBase = null, skyTex = null, envTex = null;
+let atmosphere = null, switching = false;
+const sunDir = DEFAULT_SUN_DIR.clone();
 let audioUnlocked = false, audioOn = false, failed = false;
 
 const ui = createUI(action, input);
@@ -219,7 +236,106 @@ function selectBike(bike) {
   updateCamera(0);
   land.update(0, camera);
   followSun();
-  try { localStorage.setItem(bikeKey, bike.id); } catch { /* 禁用存储时仍可在本局换车 */ }
+  writeKey(storeKey.bike, bike.id);
+}
+
+// ---------------------------------------------------------------- 路段 / 光线 / 天气
+const paintFrame = () => new Promise((resolve) => {
+  if (document.visibilityState === 'hidden') { resolve(); return; }
+  let done = false;
+  const finish = () => { if (!done) { done = true; resolve(); } };
+  requestAnimationFrame(() => requestAnimationFrame(finish));
+  setTimeout(finish, 120);
+});
+
+function setVeil(on, name = '') {
+  const veil = document.getElementById('veil');
+  if (!veil) return;
+  veil.hidden = !on;
+  if (on) {
+    const text = document.getElementById('veil-text');
+    if (text) text.textContent = name ? `正在进入 · ${name}` : '正在铺设路段…';
+  }
+}
+
+/** 释放上一份地形 / 地标占用的几何与材质（共享贴图不释放） */
+function disposeGroup(root, textures = false) {
+  if (!root) return;
+  const seen = new Set();
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    o.geometry?.dispose?.();
+    for (const holder of [o.material, o.customDepthMaterial]) {
+      if (!holder) continue;
+      for (const mat of Array.isArray(holder) ? holder : [holder]) {
+        if (!mat || seen.has(mat)) continue;
+        seen.add(mat);
+        if (textures) {
+          for (const key of ['map', 'alphaMap', 'normalMap', 'emissiveMap', 'roughnessMap', 'metalnessMap']) {
+            mat[key]?.dispose?.();
+          }
+        }
+        mat.dispose?.();
+      }
+    }
+  });
+}
+
+let routeTask = Promise.resolve();
+/** 切换路段：重建地形、地标与障碍物，回到新路段起点；暂停中切换则保持暂停 */
+function selectRoute(id) {
+  routeTask = routeTask.then(() => doSelectRoute(id)).catch((error) => fail(error));
+  return routeTask;
+}
+
+async function doSelectRoute(id) {
+  const next = ROUTES.find((r) => r.id === id);
+  if (!next || next === route) { updateUI(); return; }
+  if (!state.ready || state.finished || (state.started && !state.paused)) return;
+  const keepPaused = state.paused;
+  switching = true;
+  setVeil(true, next.name);
+  if (testMode) updateUI();
+  await paintFrame();
+  try {
+    setRoute(next.id);
+    route = next;
+    writeKey(storeKey.route, next.id);
+    if (land) { scene.remove(land.root); disposeGroup(land.root, false); }
+    if (props) { scene.remove(props.group); disposeGroup(props.group, true); }
+    land = props = null;
+    view.zoom = 1;
+    land = await createTerrain(scene, assets, null);
+    props = createLandmarks(scene);
+    obstacles.length = 0;
+    obstacles.push(...(land.obstacles ?? []), ...(props.obstacles ?? []));
+    applyAtmosphere();
+    restart(0);
+    if (keepPaused) { state.paused = true; syncSound(); }
+    if (testMode) { updateUI(); render(); }
+  } finally {
+    switching = false;
+    setVeil(false);
+    updateUI();
+  }
+}
+
+function selectLight(id) {
+  if (!LIGHTS.some((l) => l.id === id)) return;
+  lightChoice = id;
+  writeKey(storeKey.light, id);
+  applyAtmosphere();
+  updateUI();
+  if (testMode) render();
+}
+
+function selectWeather(id) {
+  if (!WEATHERS.some((w) => w.id === id)) return;
+  weatherChoice = id;
+  writeKey(storeKey.weather, id);
+  applyAtmosphere();
+  updateUI();
+  if (testMode) render();
 }
 
 function action(name, id) {
@@ -231,6 +347,15 @@ function action(name, id) {
       break;
     case 'cycleBike':
       selectBike(bikes[(bikes.indexOf(vehicle.bike) + 1) % bikes.length]);
+      break;
+    case 'selectRoute':
+      selectRoute(id);
+      break;
+    case 'selectLight':
+      selectLight(id);
+      break;
+    case 'selectWeather':
+      selectWeather(id);
       break;
     case 'camera':
       if (drive.water.swimmer) {
@@ -389,7 +514,15 @@ function updateCamera(dt) {
 // ---------------------------------------------------------------- 天空与光照
 function createSky(panorama) {
   const material = new THREE.ShaderMaterial({
-    uniforms: { panorama: { value: panorama } },
+    uniforms: {
+      panorama: { value: panorama },
+      uGlowDir: { value: DEFAULT_SUN_DIR.clone() },
+      uGlowColor: { value: new THREE.Vector3(1, 0.92, 0.75) },
+      uGlowStrength: { value: 0.22 },
+      uGlowTight: { value: 180 },
+      uHazeColor: { value: new THREE.Vector3(0.62, 0.62, 0.62) },
+      uHaze: { value: 0 },
+    },
     vertexShader: /* glsl */`
       varying vec3 vDir;
       void main() {
@@ -398,6 +531,8 @@ function createSky(panorama) {
       }`,
     fragmentShader: /* glsl */`
       uniform sampler2D panorama;
+      uniform vec3 uGlowDir, uGlowColor, uHazeColor;
+      uniform float uGlowStrength, uGlowTight, uHaze;
       varying vec3 vDir;
       void main() {
         vec3 dir = normalize(vDir);
@@ -409,7 +544,14 @@ function createSky(panorama) {
         vec2 dx = dFdx(uv), dy = dFdy(uv);
         dx.x -= floor(dx.x + 0.5);
         dy.x -= floor(dy.x + 0.5);
-        gl_FragColor = textureGrad(panorama, uv, dx, dy);
+        vec3 col = textureGrad(panorama, uv, dx, dy).rgb;
+        // 日轮 / 月晕
+        float s = max(dot(dir, uGlowDir), 0.0);
+        col += uGlowColor * (pow(s, uGlowTight) * uGlowStrength + pow(s, 8.0) * uGlowStrength * 0.22);
+        // 雨雾天贴近地平线的灰白层
+        float h = smoothstep(0.28, -0.02, dir.y);
+        col = mix(col, uHazeColor, uHaze * h);
+        gl_FragColor = vec4(col, 1.0);
         #include <colorspace_fragment>
       }`,
     side: THREE.BackSide,
@@ -432,14 +574,14 @@ function createSky(panorama) {
 
 // three 的等距柱状取样是 u = 0.5 + atan(z, x) / 2π，比天空的约定小 0.25，
 // 所以缩小后的环境贴图要把原图整体左移四分之一宽，反射方向才与天空一致。
-function createEnvironment(panorama) {
+function createEnvironment(source) {
   const width = 1024, height = 512;
   const small = document.createElement('canvas');
   small.width = width;
   small.height = height;
   const g = small.getContext('2d');
-  g.drawImage(panorama.image, -width / 4, 0, width, height);
-  g.drawImage(panorama.image, (width * 3) / 4, 0, width, height);
+  g.drawImage(source, -width / 4, 0, width, height);
+  g.drawImage(source, (width * 3) / 4, 0, width, height);
   const texture = new THREE.CanvasTexture(small);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.mapping = THREE.EquirectangularReflectionMapping;
@@ -447,7 +589,8 @@ function createEnvironment(panorama) {
 }
 
 function createLights() {
-  scene.add(new THREE.HemisphereLight(0xdce8ff, 0x94795c, 1.45));
+  hemi = new THREE.HemisphereLight(0xdce8ff, 0x94795c, 1.45);
+  scene.add(hemi);
   sun = new THREE.DirectionalLight(0xffefd8, 2.1);
   sun.castShadow = true;
   sun.shadow.mapSize.set(SHADOW_MAP, SHADOW_MAP);
@@ -461,8 +604,15 @@ function createLights() {
   scene.add(sun, sun.target);
 }
 
-const lightRight = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), SUN_DIR).normalize();
-const lightUp = new THREE.Vector3().crossVectors(SUN_DIR, lightRight);
+const WORLD_UP = new THREE.Vector3(0, 1, 0);
+const lightRight = new THREE.Vector3(), lightUp = new THREE.Vector3();
+
+function orientSun(dir) {
+  sunDir.copy(dir).normalize();
+  lightRight.crossVectors(WORLD_UP, sunDir).normalize();
+  lightUp.crossVectors(sunDir, lightRight);
+}
+orientSun(DEFAULT_SUN_DIR);
 
 // 阴影框跟车；按阴影贴图的纹素对齐移动，避免行驶时阴影边缘闪烁。
 function followSun() {
@@ -471,7 +621,63 @@ function followSun() {
   const r = target.dot(lightRight), u = target.dot(lightUp);
   target.addScaledVector(lightRight, Math.round(r / texel) * texel - r);
   target.addScaledVector(lightUp, Math.round(u / texel) * texel - u);
-  sun.position.copy(target).addScaledVector(SUN_DIR, SUN_DISTANCE);
+  sun.position.copy(target).addScaledVector(sunDir, SUN_DISTANCE);
+}
+
+/**
+ * 应用当前路段 × 光线 × 天气：给天空全景调色、重建环境贴图、更新日月方向、
+ * 雾、地形 / 水面统一参数、营地暖灯与雨雪粒子。
+ */
+function applyAtmosphere() {
+  if (!scene || !sky) return;
+  const a = atmosphere = resolveAtmosphere(route, lightChoice, weatherChoice);
+
+  const canvas = gradeSky(skyBase, a.lightId, a.weatherId);
+  const nextSky = new THREE.CanvasTexture(canvas);
+  nextSky.colorSpace = THREE.SRGBColorSpace;
+  nextSky.wrapS = THREE.RepeatWrapping;
+  nextSky.anisotropy = 4;
+  const prevSky = skyTex, prevEnv = envTex;
+  skyTex = nextSky;
+  const su = sky.material.uniforms;
+  su.panorama.value = skyTex;
+  su.uGlowDir.value.copy(a.sunDir);
+  su.uGlowColor.value.fromArray(a.glow.color);
+  su.uGlowStrength.value = a.glow.strength;
+  su.uGlowTight.value = a.glow.tight;
+  su.uHazeColor.value.fromArray(a.hazeColor);
+  su.uHaze.value = a.haze;
+
+  envTex = createEnvironment(canvas);
+  scene.environment = envTex;
+  scene.environmentIntensity = a.envIntensity;
+  // 车库里已建好的车共用同一张环境贴图
+  for (const v of garage.values()) {
+    v.root.traverse((o) => {
+      if (!o.isMesh) return;
+      for (const mat of Array.isArray(o.material) ? o.material : [o.material]) {
+        if (mat && mat.envMap) mat.envMap = envTex;
+      }
+    });
+  }
+
+  orientSun(a.sunDir);
+  sun.color.copy(a.sunColor);
+  sun.intensity = a.sunIntensity;
+  hemi.color.copy(a.hemiSky);
+  hemi.groundColor.copy(a.hemiGround);
+  hemi.intensity = a.hemiIntensity;
+  scene.fog.color.copy(a.fogColor);
+  scene.fog.density = a.fogDensity;
+
+  if (land) {
+    land.setSky(skyTex);
+    land.setAtmosphere(a);
+  }
+  props?.setCampGlow?.(a.camp);
+  weatherFx?.set(a.particles, a.lightId, a.envIntensity);
+  prevSky?.dispose();
+  prevEnv?.dispose();
 }
 
 // ---------------------------------------------------------------- 循环
@@ -490,7 +696,7 @@ function simulate(dt, controls) {
     if (!state.finished) {
       if (Math.abs(drive.speed) > 0.2) state.started = true;
       if (state.started) state.seconds += dt;
-      if (drive.s >= FINISH_S && !drive.offroad && !drive.water.depth) {
+      if (drive.s >= LENGTH - 2 && !drive.offroad && !drive.water.depth) {
         state.finished = true;
         drive.finished = true;
         syncSound();
@@ -501,11 +707,12 @@ function simulate(dt, controls) {
   }
   updateCamera(dt);
   land.update(running ? dt : 0, camera);
+  weatherFx.update(running ? dt : 0, camera);
   followSun();
 }
 
 function step(dt) {
-  if (!state.ready || !(dt > 0)) return;
+  if (!state.ready || switching || !(dt > 0)) return;
   const controls = readGamepad(dt);
   const count = Math.max(1, Math.ceil(dt / SIM_DT - 1e-6));
   for (let i = 0; i < count; i++) simulate(dt / count, controls);
@@ -530,6 +737,10 @@ function updateUI() {
     heading: carHeading(),
     gamepad: pad.connected,
     padType: pad.type,
+    route,
+    light: lightChoice,
+    weather: weatherChoice,
+    busy: switching,
   });
 }
 
@@ -573,17 +784,20 @@ async function boot() {
   const panorama = await new THREE.TextureLoader().loadAsync(assets['sky.webp']);
   panorama.colorSpace = THREE.SRGBColorSpace;
   panorama.wrapS = THREE.RepeatWrapping;
+  skyBase = prepareSkyBase(panorama.image);
   sky = createSky(panorama);
   scene.add(sky);
-  scene.environment = createEnvironment(panorama);
-  scene.environmentIntensity = ENV_INTENSITY;
   createLights();
+  weatherFx = createWeather(scene);
+  applyAtmosphere(); // 先定下天空与光照，再按当前环境建车
 
-  land = await createTerrain(scene, assets, panorama);
+  land = await createTerrain(scene, assets, null);
   props = createLandmarks(scene);
+  obstacles.push(...(land.obstacles ?? []), ...(props.obstacles ?? []));
+  applyAtmosphere(); // 新地形 / 水面接上当前天空与天气
   vehicle = getVehicle(initialBike());
   scene.add(vehicle.root);
-  drive = createDrive(scene, vehicle, [...(land.obstacles ?? []), ...(props.obstacles ?? [])]);
+  drive = createDrive(scene, vehicle, obstacles);
 
   resize();
   window.addEventListener('resize', () => {
@@ -607,6 +821,19 @@ async function boot() {
         restart(s);
         updateUI();
       },
+      selectRoute, selectLight, selectWeather,
+      get route() { return route; },
+      get length() { return LENGTH; },
+      get light() { return atmosphere?.lightId; },
+      get weather() { return atmosphere?.weatherId; },
+      get lightChoice() { return lightChoice; },
+      get weatherChoice() { return weatherChoice; },
+      get terrain() { return land; },
+      get props() { return props; },
+      get obstacles() { return obstacles; },
+      get atmosphere() { return atmosphere; },
+      get sun() { return sun; },
+      get hemi() { return hemi; },
     };
     return;
   }

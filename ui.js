@@ -1,5 +1,6 @@
 import { bikes, gearFor } from './bike.js';
-import { roadX, roadY, LENGTH } from './route.js';
+import { ROUTES, roadX, roadY, LENGTH } from './route.js';
+import { LIGHTS, WEATHERS } from './atmosphere.js';
 
 const BASE_ALTITUDE = 4718;
 const MAX_KMH = 140;
@@ -71,9 +72,9 @@ export function createUI(action, input) {
   const $ = (id) => document.getElementById(id);
   const root = $('ui');
   const el = Object.fromEntries(
-    ['bike-brand', 'start-bikes', 'altitude', 'btn-camera', 'btn-sound', 'notice', 'notice-text', 'dial', 'needle', 'speed', 'gear',
-      'turn', 'turn-text', 'remain', 'track', 'fill', 'car', 'keys', 'restore', 'pause', 'finish',
-      'help', 'help-toggle', 'finish-alt', 'finish-time', 'finish-speed', 'loader', 'loader-title',
+    ['bike-brand', 'start-setup', 'altitude', 'btn-camera', 'btn-sound', 'notice', 'notice-text', 'dial', 'needle', 'speed', 'gear',
+      'turn', 'turn-text', 'route-name', 'remain', 'track', 'fill', 'car', 'keys', 'restore', 'pause', 'finish',
+      'help', 'help-toggle', 'finish-title', 'finish-alt', 'finish-time', 'finish-speed', 'loader', 'loader-title',
       'loader-text', 'reload', 'pad-keys', 'pad-toast', 'pad-toast-text', 'pad-note'].map((id) => [id, $(id)]),
   );
   for (const picker of root.querySelectorAll('.bike-picker')) {
@@ -91,13 +92,43 @@ export function createUI(action, input) {
       picker.append(button);
     }
   }
+  const picks = {
+    route: { label: '路段', action: 'selectRoute', items: ROUTES },
+    light: { label: '光线', action: 'selectLight', items: LIGHTS },
+    weather: { label: '天气', action: 'selectWeather', items: WEATHERS },
+  };
+  for (const box of root.querySelectorAll('.pick[data-picker]')) {
+    const key = box.dataset.picker;
+    const spec = picks[key];
+    if (!spec) continue;
+    const label = document.createElement('span');
+    label.textContent = spec.label;
+    box.append(label);
+    for (const item of spec.items) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.action = spec.action;
+      button.dataset.id = item.id;
+      button.textContent = item.name;
+      button.title = item.blurb ? `${item.label} · ${item.blurb}` : item.name;
+      button.setAttribute('aria-pressed', 'false');
+      box.append(button);
+    }
+  }
   const choices = [...root.querySelectorAll('[data-bike]')];
+  const routeChoices = [...root.querySelectorAll('.pick[data-picker="route"] button')];
+  const lightChoices = [...root.querySelectorAll('.pick[data-picker="light"] button')];
+  const weatherChoices = [...root.querySelectorAll('.pick[data-picker="weather"] button')];
   const lakeHud = $('lake-hud'), bearing = $('bike-bearing');
   const lakeStatus = $('lake-status'), lakeHint = $('lake-hint');
   const gas = root.querySelector('.pedals .gas'), back = root.querySelector('.pedals .back');
   const resume = el.pause.querySelector('[data-action="pause"]');
   const recover = el.pause.querySelector('[data-action="reset"]');
   let activeBike = null;
+  let activeRoute = null;
+  let activeLight = null;
+  let activeWeather = null;
+  let activeBusy = null;
   const nodes = [...el.track.querySelectorAll('.node')];
   const hudParts = [...root.querySelectorAll('.hud, .touch, .restore')];
   const sweep = buildDial(el.dial);
@@ -174,7 +205,7 @@ export function createUI(action, input) {
       startS = null;
       driving = false;
     }
-    action(name, button.dataset.bike);
+    action(name, button.dataset.id ?? button.dataset.bike);
     // 暂停菜单里的回正 / 隐藏界面：执行后直接回到画面
     if (overlay === 'pause' && (name === 'reset' || name === 'hud')) action('pause');
   });
@@ -294,7 +325,37 @@ export function createUI(action, input) {
         button.setAttribute('aria-pressed', String(button.dataset.bike === activeBike.id));
       }
     }
-    el['start-bikes'].hidden = state.started || state.paused || state.finished;
+    const route = state.route;
+    if (route && activeRoute !== route.id) {
+      activeRoute = route.id;
+      setText(el['route-name'], route.name);
+      setText(el['finish-title'], route.name);
+      for (const button of routeChoices) {
+        button.setAttribute('aria-pressed', String(button.dataset.id === activeRoute));
+      }
+      lastTurnS = null; // 换路段后立即重新提示前方弯道
+    }
+    const light = state.light || 'auto';
+    if (activeLight !== light) {
+      activeLight = light;
+      for (const button of lightChoices) {
+        button.setAttribute('aria-pressed', String(button.dataset.id === activeLight));
+      }
+    }
+    const weather = state.weather || 'auto';
+    if (activeWeather !== weather) {
+      activeWeather = weather;
+      for (const button of weatherChoices) {
+        button.setAttribute('aria-pressed', String(button.dataset.id === activeWeather));
+      }
+    }
+    const busy = !!state.busy;
+    if (activeBusy !== busy) {
+      activeBusy = busy;
+      root.classList.toggle('is-busy', busy);
+      root.setAttribute('aria-busy', String(busy));
+    }
+    el['start-setup'].hidden = state.started || state.paused || state.finished;
     syncPad(state);
     showOverlay(state.finished ? 'finish' : state.paused ? 'pause' : null, state);
     refreshPadMessages();

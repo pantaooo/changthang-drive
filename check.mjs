@@ -718,6 +718,159 @@ try {
       }
     });
 
+    await check('路段切换：八条路段重建地形、水面与地标', async () => {
+      const expected = { beian: 2400, full: 2900, shenghu: 2200, huangyuan: 2600, xiagu: 2300, xueshan: 2800, mirror: 2100, camp: 1800 };
+      const ids = await page.evaluate(() => [...new Set([...document.querySelectorAll('.pick[data-picker="route"] button')].map((b) => b.dataset.id))]);
+      assert(ids.length === 8 && Object.keys(expected).every((id) => ids.includes(id)), `路段按钮：${ids}`);
+      for (const id of ids) {
+        const r = await page.evaluate(async (routeId) => {
+          const g = window.game;
+          await g.selectRoute(routeId);
+          g.reset(Math.round(g.length * 0.5));
+          g.step(1 / 60);
+          const active = [...new Set([...document.querySelectorAll('.pick[data-picker="route"] button')]
+            .filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.dataset.id))];
+          const lake = g.terrain.root.getObjectByName('lake');
+          return {
+            id: g.route.id, length: g.length, name: g.route.name,
+            hud: document.getElementById('route-name').textContent,
+            finish: document.getElementById('finish-title').textContent,
+            active,
+            veil: document.getElementById('veil').hidden,
+            terrainName: g.terrain.root.name,
+            meshes: g.terrain.root.children.length,
+            water: lake ? lake.children.length : -1,
+            camp: !!g.props.group.getObjectByName('camp-tents'),
+            glow: !!g.props.group.getObjectByName('camp-glow'),
+            light: g.light, weather: g.weather,
+            stored: localStorage.getItem('changthang.route'),
+            obstacles: g.obstacles.length,
+          };
+        }, id);
+        assert(r.id === id && r.length === expected[id], `路段 ${id} 长度错误：${r.length}`);
+        assert(r.veil && r.terrainName === 'terrain' && r.meshes > 0 && r.obstacles > 0, `路段 ${id} 未重建地形`);
+        assert(r.hud === r.name && r.finish === r.name, `路段 ${id} 名称未同步：${r.hud}/${r.finish}`);
+        assert(r.active.length === 1 && r.active[0] === id, `路段 ${id} 按钮状态：${r.active}`);
+        // 初始路段本身就是 beian，重复选择会直接返回，不写入本地存储
+        if (id !== 'beian') assert(r.stored === id, `路段 ${id} 未写入本地存储`);
+        if (id === 'huangyuan') assert(r.water === 0, '无人荒原不应有水面');
+        else assert(r.water > 0, `路段 ${id} 缺少水面（${r.water}）`);
+        assert(r.camp === (id === 'camp') && r.glow === (id === 'camp'), `营地地标状态错误：${id}`);
+        if (id === 'xueshan') assert(r.light === 'golden' && r.weather === 'clear', `雪山垭口自动档 ${r.light}/${r.weather}`);
+        else if (id === 'camp') assert(r.light === 'night' && r.weather === 'clear', `星空营地自动档 ${r.light}/${r.weather}`);
+        else assert(r.light === 'day' && r.weather === 'clear', `路段 ${id} 默认大气 ${r.light}/${r.weather}`);
+      }
+      await page.evaluate(async () => { await window.game.selectRoute('beian'); window.game.reset(0); });
+      return `${ids.length} 条路段`;
+    });
+
+    await check('光线与天气：自动解析、手动切换与雨雪粒子', async () => {
+      const r = await page.evaluate(() => {
+        const g = window.game;
+        g.selectLight('auto');
+        g.selectWeather('auto');
+        g.reset(600);
+        g.step(1 / 60);
+        const rain = () => g.scene.getObjectByName('weather-rain').visible;
+        const snow = () => g.scene.getObjectByName('weather-snow').visible;
+        const pressed = (key) => [...new Set([...document.querySelectorAll(`.pick[data-picker="${key}"] button`)].filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.dataset.id))];
+        const base = { light: g.light, weather: g.weather, sun: g.sun.intensity, fog: g.scene.fog.density, color: g.scene.fog.color.getHexString() };
+        g.selectLight('night');
+        g.step(1 / 60);
+        const night = { light: g.light, sun: g.sun.intensity, fog: g.scene.fog.density, color: g.scene.fog.color.getHexString(), pressed: pressed('light') };
+        g.selectWeather('rain');
+        g.step(1 / 60);
+        const rainy = { weather: g.weather, rain: rain(), snow: snow(), fog: g.scene.fog.density, sun: g.sun.intensity, pressed: pressed('weather') };
+        g.selectWeather('snow');
+        g.step(1 / 60);
+        const snowy = { weather: g.weather, rain: rain(), snow: snow(), fog: g.scene.fog.density };
+        g.selectWeather('clear');
+        g.selectLight('golden');
+        g.step(1 / 60);
+        const golden = { light: g.light, weather: g.weather, rain: rain(), snow: snow(), sun: g.sun.intensity, fog: g.scene.fog.density, pressed: pressed('light') };
+        g.selectLight('auto');
+        g.selectWeather('auto');
+        g.step(1 / 60);
+        const stored = [localStorage.getItem('changthang.light'), localStorage.getItem('changthang.weather')];
+        return { base, night, rainy, snowy, golden, stored };
+      });
+      assert(r.base.light === 'day' && r.base.weather === 'clear', `自动档未解析为白昼 / 晴朗：${r.base.light}/${r.base.weather}`);
+      assert(r.night.light === 'night' && r.night.sun < r.base.sun * 0.5 && r.night.fog > r.base.fog, `星夜光照异常：${JSON.stringify(r.night)}`);
+      assert(r.night.color !== r.base.color && r.night.pressed.length === 1 && r.night.pressed[0] === 'night', `星夜 UI / 雾色未更新：${r.night.pressed}`);
+      assert(r.rainy.weather === 'rain' && r.rainy.rain && !r.rainy.snow && r.rainy.fog > r.base.fog && r.rainy.sun < r.base.sun * 0.5, `阵雨参数异常：${JSON.stringify(r.rainy)}`);
+      assert(r.rainy.pressed.length === 1 && r.rainy.pressed[0] === 'rain', `阵雨按钮状态：${r.rainy.pressed}`);
+      assert(r.snowy.snow && !r.snowy.rain && r.snowy.fog > r.base.fog, `飘雪粒子异常：${JSON.stringify(r.snowy)}`);
+      assert(r.golden.light === 'golden' && r.golden.sun > r.base.sun && !r.golden.rain && !r.golden.snow && r.golden.fog > r.base.fog, `日照金山参数异常：${JSON.stringify(r.golden)}`);
+      assert(r.golden.pressed.length === 1 && r.golden.pressed[0] === 'golden', `日照金山按钮状态：${r.golden.pressed}`);
+      assert(r.stored[0] === 'auto' && r.stored[1] === 'auto', `大气选择未写入本地存储：${r.stored}`);
+    });
+
+    await check('选择器按钮点击：起点与暂停菜单生效', async () => {
+      await page.evaluate(() => window.game.reset(0));
+      await page.click('#start-setup .pick[data-picker="light"] button[data-id="golden"]');
+      await page.click('#start-setup .pick[data-picker="weather"] button[data-id="fog"]');
+      const choice = await page.evaluate(() => ({ light: window.game.lightChoice, weather: window.game.weatherChoice, sky: window.game.light, skyWeather: window.game.weather }));
+      assert(choice.light === 'golden' && choice.weather === 'fog' && choice.sky === 'golden' && choice.skyWeather === 'fog', `点击后选择未生效：${JSON.stringify(choice)}`);
+
+      await page.click('#start-setup .pick[data-picker="route"] button[data-id="xiagu"]');
+      await page.waitForFunction(() => window.game.route.id === 'xiagu' && document.getElementById('veil').hidden, null, { timeout: 60000 });
+      const switched = await page.evaluate(() => ({ length: window.game.length, name: document.getElementById('route-name').textContent, veil: document.getElementById('veil').hidden, started: document.getElementById('start-setup').hidden }));
+      assert(switched.length === 2300 && switched.name === '峡谷河流' && switched.veil && !switched.started, `点击切换路段异常：${JSON.stringify(switched)}`);
+
+      await page.evaluate(() => window.game.action('pause'));
+      await page.locator('#pause').waitFor({ state: 'visible' });
+      await page.click('#pause .pick[data-picker="route"] button[data-id="beian"]');
+      await page.waitForFunction(() => window.game.route.id === 'beian' && document.getElementById('veil').hidden, null, { timeout: 60000 });
+      const keptPaused = await page.evaluate(() => ({ length: window.game.length, paused: !document.getElementById('pause').hidden }));
+      assert(keptPaused.length === 2400 && keptPaused.paused, `暂停菜单切换路段异常：${JSON.stringify(keptPaused)}`);
+      await page.evaluate(async () => {
+        window.game.action('pause');
+        window.game.selectLight('auto');
+        window.game.selectWeather('auto');
+        window.game.reset(0);
+      });
+    });
+
+    await check('行驶中锁定路段，暂停中切换保持暂停', async () => {
+      await page.evaluate(async () => {
+        await window.game.selectRoute('beian');
+        window.game.selectLight('auto');
+        window.game.selectWeather('auto');
+        window.game.reset(0);
+        window.game.input.gas = true;
+        for (let i = 0; i < 90; i++) window.game.step(1 / 60);
+        window.game.input.gas = false;
+      });
+      const before = await page.evaluate(() => ({
+        s: window.game.drive.s,
+        running: document.getElementById('start-setup').hidden,
+      }));
+      assert(before.s > 4 && before.running, `未能起步：${JSON.stringify(before)}`);
+      const locked = await page.evaluate(async () => {
+        await window.game.selectRoute('xiagu');
+        return { id: window.game.route.id, length: window.game.length };
+      });
+      assert(locked.id === 'beian' && locked.length === 2400, `行驶中不应切换路段：${JSON.stringify(locked)}`);
+
+      await page.evaluate(() => window.game.action('pause'));
+      const kept = await page.evaluate(async () => {
+        await window.game.selectRoute('xiagu');
+        return {
+          id: window.game.route.id, length: window.game.length,
+          pauseVisible: !document.getElementById('pause').hidden,
+          setupHidden: document.getElementById('start-setup').hidden,
+          s: window.game.drive.s,
+        };
+      });
+      assert(kept.id === 'xiagu' && kept.length === 2300 && kept.s === 0, `暂停中切换失败：${JSON.stringify(kept)}`);
+      assert(kept.pauseVisible && kept.setupHidden, `暂停中切换后应保持暂停：${JSON.stringify(kept)}`);
+      await page.evaluate(async () => {
+        window.game.action('pause');
+        await window.game.selectRoute('beian');
+        window.game.reset(0);
+      });
+    });
+
     await check('普通模式可启动', async () => {
       const normal = await context.newPage();
       watch(normal, 'normal');

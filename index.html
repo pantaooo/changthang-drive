@@ -32,7 +32,14 @@
     </div>
   </header>
 
-  <div class="bike-picker hud" id="start-bikes" role="group" aria-label="选择座驾"></div>
+  <div class="setup hud" id="start-setup">
+    <div class="pick" data-picker="route" role="group" aria-label="选择路段"></div>
+    <div class="pick-row">
+      <div class="pick" data-picker="light" role="group" aria-label="选择光线"></div>
+      <div class="pick" data-picker="weather" role="group" aria-label="选择天气"></div>
+    </div>
+    <div class="bike-picker" id="start-bikes" role="group" aria-label="选择座驾"></div>
+  </div>
 
   <nav class="tools hud" aria-label="游戏控制">
     <button type="button" class="tool" id="btn-camera" data-action="camera" aria-label="切换视角">
@@ -83,7 +90,7 @@
     </div>
     <div class="goal">
       <svg class="pin" viewBox="0 0 24 24" aria-hidden="true"><path class="diamond" d="M12 1.500 22.500 12 12 22.500 1.500 12Z"/><path class="pass" d="m6.500 14.500 3.800-5 1.700 2.800 1.700-2.800 3.800 5"/></svg>
-      <h2>北岸垭口</h2>
+      <h2 id="route-name">北岸垭口</h2>
       <p><b id="remain">2.40</b><small>km</small></p>
     </div>
     <div class="track" id="track" role="progressbar" aria-label="路线进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
@@ -131,7 +138,14 @@
   <div class="overlay pause" id="pause" role="dialog" aria-modal="true" aria-labelledby="pause-title" tabindex="-1" hidden>
     <div class="sheet">
       <h2 id="pause-title">已暂停</h2>
-      <div class="bike-picker" role="group" aria-label="选择座驾"></div>
+      <div class="pause-picks">
+        <div class="pick" data-picker="route" role="group" aria-label="选择路段"></div>
+        <div class="pick-row">
+          <div class="pick" data-picker="light" role="group" aria-label="选择光线"></div>
+          <div class="pick" data-picker="weather" role="group" aria-label="选择天气"></div>
+        </div>
+        <div class="bike-picker" role="group" aria-label="选择座驾"></div>
+      </div>
       <p class="pad-note" id="pad-note" role="status" hidden></p>
       <button type="button" class="primary" data-action="pause">继续骑行</button>
       <p class="pad-hint for-pad">手柄按<kbd data-pad="a">A</kbd>继续</p>
@@ -148,6 +162,7 @@
           <div><dt><kbd>空格</kbd></dt><dd>后刹</dd></div>
           <div><dt><kbd>R</kbd></dt><dd>回正 / 水中回岸</dd></div>
           <div><dt><kbd>B</kbd></dt><dd>起点或暂停时换车</dd></div>
+          <div><dt>起点 / 暂停</dt><dd>可选路段、光线、天气</dd></div>
           <div><dt><kbd>C</kbd></dt><dd>视角 / 水中对准车</dd></div>
           <div><dt><kbd>M</kbd></dt><dd>静音</dd></div>
           <div><dt><kbd>P</kbd><kbd>Esc</kbd></dt><dd>暂停 / 继续</dd></div>
@@ -158,6 +173,7 @@
         </dl>
         <dl class="for-touch">
           <div><dt>游泳</dt><dd>点箭头对准车，游近上车</dd></div>
+          <div><dt>起点 / 暂停</dt><dd>可选路段、光线、天气与座驾</dd></div>
           <div><dt>左下</dt><dd>转向</dd></div>
           <div><dt>右下</dt><dd>油门、刹车后移与后刹</dd></div>
           <div><dt>拖动画面</dt><dd>环视</dd></div>
@@ -193,6 +209,11 @@
       <button type="button" class="primary" data-action="restart">再走一程</button>
       <p class="pad-hint for-pad">手柄按<kbd data-pad="a">A</kbd>再走一程</p>
     </div>
+  </div>
+
+  <div class="veil" id="veil" role="status" aria-live="polite" hidden>
+    <i class="bar"></i>
+    <p id="veil-text">正在铺设路段…</p>
   </div>
 </div>
 
