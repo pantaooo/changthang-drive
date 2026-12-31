@@ -645,7 +645,7 @@ function applyAtmosphere() {
   if (!scene || !sky) return;
   const a = atmosphere = resolveAtmosphere(route, lightChoice, weatherChoice);
 
-  const canvas = gradeSky(skyBase, a.lightId, a.weatherId);
+  const canvas = gradeSky(skyBase, a.lightId, a.weatherId, a.skyRot);
   const nextSky = new THREE.CanvasTexture(canvas);
   nextSky.colorSpace = THREE.SRGBColorSpace;
   nextSky.wrapS = THREE.RepeatWrapping;

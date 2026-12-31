@@ -73,6 +73,20 @@ const WEATHER = {
   },
 };
 
+/** 绕 Y 轴旋转太阳方位角（正值 = 从 -Z 向 +X 偏，与天空全景的水平偏移同向） */
+export function rotateAzimuth(dir, angle) {
+  if (!angle) return dir;
+  const c = Math.cos(angle), s = Math.sin(angle);
+  const x = dir.x * c - dir.z * s;
+  const z = dir.z * c + dir.x * s;
+  return dir.set(x, dir.y, z);
+}
+
+/** 路段整体的天光旋转角：天空全景与日月方位一起转 */
+export function sunAzimuth(route) {
+  return (route?.skyRot ?? 0) + (route?.sunFrom ?? 0);
+}
+
 /** 把「自动」解析为当前路段的默认项，并合并出当帧的大气参数 */
 export function resolveAtmosphere(route, lightChoice, weatherChoice) {
   const lightId = lightChoice === 'auto' ? (LIGHT[route?.light] ? route.light : 'day')
@@ -80,7 +94,7 @@ export function resolveAtmosphere(route, lightChoice, weatherChoice) {
   const weatherId = weatherChoice === 'auto' ? (WEATHER[route?.weather] ? route.weather : 'clear')
     : (WEATHER[weatherChoice] ? weatherChoice : 'clear');
   const lp = LIGHT[lightId], wx = WEATHER[weatherId];
-  const sunDir = new THREE.Vector3().fromArray(lp.sun).normalize();
+  const sunDir = rotateAzimuth(new THREE.Vector3().fromArray(lp.sun).normalize(), sunAzimuth(route));
   const fogColor = wx.fogTint ? new THREE.Color(wx.fogTint[lightId]) : new THREE.Color(lp.fogColor);
   const tintColor = wx.hemiTint != null ? new THREE.Color(wx.hemiTint) : null;
   const hemiSky = new THREE.Color(lp.hemiSky);
@@ -91,6 +105,7 @@ export function resolveAtmosphere(route, lightChoice, weatherChoice) {
   }
   return {
     lightId, weatherId, sunDir,
+    skyRot: route?.skyRot ?? 0,
     sunColor: new THREE.Color(lp.sunColor),
     sunIntensity: lp.sunIntensity * wx.sunMul,
     hemiSky, hemiGround, hemiIntensity: lp.hemiIntensity * wx.hemiMul,
@@ -137,18 +152,25 @@ function hexRgb(hex) {
   return `${(n >> 16) & 255},${(n >> 8) & 255},${n & 255}`;
 }
 
-function drawLight(c, base, lightId) {
+function wrapDraw(g, base, W, H, shift) {
+  if (!shift) { g.drawImage(base, 0, 0, W, H); return; }
+  const x = ((shift % W) + W) % W;
+  g.drawImage(base, x, 0, W, H);
+  if (x > 0.5) g.drawImage(base, x - W, 0, W, H);
+}
+
+function drawLight(c, base, lightId, shift = 0) {
   const W = c.width, H = c.height, g = c.getContext('2d');
   const hz = Math.round(H * HZ);
 
   if (lightId === 'day') {
-    g.drawImage(base, 0, 0, W, H);
+    wrapDraw(g, base, W, H, shift);
     return;
   }
 
   if (lightId === 'golden') {
     g.filter = 'brightness(0.95) saturate(1.3) sepia(0.48) hue-rotate(-16deg) contrast(1.03)';
-    g.drawImage(base, 0, 0, W, H);
+    wrapDraw(g, base, W, H, shift);
     g.filter = 'none';
     // 天际暖光（screen）
     g.globalCompositeOperation = 'screen';
@@ -179,7 +201,7 @@ function drawLight(c, base, lightId) {
 
   // 星夜：先压暗，再罩一层深蓝，最后撒星
   g.filter = 'brightness(0.32) saturate(0.4) contrast(1.05)';
-  g.drawImage(base, 0, 0, W, H);
+  wrapDraw(g, base, W, H, shift);
   g.filter = 'none';
   g.globalCompositeOperation = 'multiply';
   let gr = g.createLinearGradient(0, 0, 0, hz);
@@ -275,12 +297,13 @@ function drawWeather(c, lightId, weatherId) {
   g.fillRect(0, 0, W, H);
 }
 
-/** 生成当前光线 + 天气对应的天空画布（2048×1024） */
-export function gradeSky(base, lightId, weatherId) {
+/** 生成当前光线 + 天气 + 路段朝向对应的天空画布（2048×1024） */
+export function gradeSky(base, lightId, weatherId, skyRot = 0) {
   const c = document.createElement('canvas');
   c.width = base.width;
   c.height = base.height;
-  drawLight(c, base, lightId);
+  const shift = skyRot ? (skyRot / (Math.PI * 2)) * c.width : 0;
+  drawLight(c, base, lightId, shift);
   if (weatherId !== 'clear') drawWeather(c, lightId, weatherId);
   return c;
 }

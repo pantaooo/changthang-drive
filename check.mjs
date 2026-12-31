@@ -742,6 +742,12 @@ try {
             water: lake ? lake.children.length : -1,
             camp: !!g.props.group.getObjectByName('camp-tents'),
             glow: !!g.props.group.getObjectByName('camp-glow'),
+            salt: !!g.props.group.getObjectByName('salt-piles'),
+            skyRot: +g.atmosphere.skyRot.toFixed(4),
+            sunAz: +Math.atan2(g.atmosphere.sunDir.x, -g.atmosphere.sunDir.z).toFixed(4),
+            snowBase: g.terrain.uniforms.uSnowBase.value,
+            tint: g.route.terrain.ground.tint.join(','),
+            waterWave: g.route.terrain.water.wave,
             light: g.light, weather: g.weather,
             headlight: g.headlight.active,
             stored: localStorage.getItem('changthang.route'),
@@ -762,7 +768,30 @@ try {
         else assert(r.light === 'day' && r.weather === 'clear', `路段 ${id} 默认大气 ${r.light}/${r.weather}`);
         assert(r.headlight === (id === 'camp'), `路段 ${id} 夜间大灯状态错误：${r.headlight}`);
       }
+      // 风景区分度：每条路段的天空朝向、地表色调、积水/积雪都必须不同
+      const seen = await page.evaluate(async (routeIds) => {
+        const g = window.game;
+        const out = {};
+        for (const id of routeIds) {
+          await g.selectRoute(id);
+          out[id] = {
+            skyRot: g.atmosphere.skyRot, sunAz: Math.atan2(g.atmosphere.sunDir.x, -g.atmosphere.sunDir.z),
+            tint: g.route.terrain.ground.tint.join(','), snow: g.terrain.uniforms.uSnowBase.value,
+            shoreMin: g.route.terrain.shore.min, cliff: g.route.terrain.left.cliff,
+            farShore: g.route.terrain.farShore.base, wave: g.route.terrain.water.wave,
+            lake: g.route.terrain.right.lake,
+          };
+        }
+        return out;
+      }, ids);
       await page.evaluate(async () => { await window.game.selectRoute('beian'); window.game.reset(0); });
+      const uniq = (key) => new Set(ids.map((id) => seen[id][key])).size;
+      assert(uniq('skyRot') === ids.length, `天空朝向未区分：${JSON.stringify(Object.fromEntries(ids.map((id) => [id, seen[id].skyRot])))}`);
+      assert(uniq('tint') === ids.length, `地表色调未区分：${JSON.stringify(Object.fromEntries(ids.map((id) => [id, seen[id].tint])))}`);
+      assert(seen.xueshan.snow >= 0.6 && ids.filter((id) => id !== 'xueshan').every((id) => seen[id].snow <= 0.2), `路段积雪错误：${JSON.stringify(Object.fromEntries(ids.map((id) => [id, seen[id].snow])))}`);
+      assert(seen.xiagu.cliff >= 1.2 && seen.xiagu.farShore < 80, `峡谷地貌参数错误：${JSON.stringify(seen.xiagu)}`);
+      assert(seen.shenghu.farShore >= 1000 && seen.mirror.wave <= 0.25 && seen.mirror.farShore >= 1300, '圣湖 / 天空之镜开阔度错误');
+      assert(seen.beian.skyRot === 0, `北岸垭口应保持原始朝向：${seen.beian.skyRot}`);
       return `${ids.length} 条路段`;
     });
 

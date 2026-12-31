@@ -495,8 +495,9 @@ export function createLandmarks(scene) {
   const stoneRecords = stoneVariants.map(() => []);
   const woodGeoms = [], wrapGeoms = [], slabGeoms = [], faceGeoms = [], postGeoms = [];
   const grassRecords = [];
-  const tentGeoms = [], glowGeoms = [];
-  let campLight = null, campBase = 0;
+  const tentGeoms = [], glowGeoms = [], saltGeoms = [];
+  const campLights = [];
+  let campBase = 0;
 
   const STONE_TONES = ['#77716a', '#625d57', '#8b8175', '#55534f', '#9a9184', '#6e655b'].map((c) => new THREE.Color(c));
   const WHITE_STONE = new THREE.Color('#e8e3d6');
@@ -821,9 +822,10 @@ export function createLandmarks(scene) {
 
   // 地标里程按当前路段长度缩放，短路段也能完整出现
   const U = LENGTH / 2400;
+  const routeId = getRoute()?.id;
 
-  // ② s≈720：中央高杆的伞形经幡 + 玛尼堆
-  batch(() => {
+  // ② s≈720：中央高杆的伞形经幡 + 玛尼堆（荒原与盐湖不立，留出空旷感）
+  if (routeId !== 'huangyuan' && routeId !== 'mirror') batch(() => {
     const st = Math.round(724 * U);
     const M = addPole(st, -11.6, 9.2, { thick: 1.5, baseR: 0.85 });
     if (M) {
@@ -840,8 +842,8 @@ export function createLandmarks(scene) {
     addCairn(Math.round(734 * U), -7.4, 0.7, 0.85, { slabs: [0] });
   });
 
-  // ③ s≈1550：层层长幡 + 一列立幡 + 湖侧矮玛尼堆
-  batch(() => {
+  // ③ s≈1550：层层长幡 + 一列立幡 + 湖侧矮玛尼堆（圣湖与荒原不设）
+  if (routeId !== 'huangyuan' && routeId !== 'shenghu') batch(() => {
     const A = addPole(Math.round(1538 * U), -7.2, 5.8);
     const B = addPole(Math.round(1570 * U), -8.4, 6.4, { thick: 1.15 });
     const C = addPole(Math.round(1553 * U), -19, 7.2, { thick: 1.2 });
@@ -919,7 +921,7 @@ export function createLandmarks(scene) {
     }
   }
 
-  // ── 星空营地：终点旁的帐篷、营火与暖灯 ──
+  // ── 星空营地：起点与终点旁的帐篷、营火与暖灯 ──
   if (getRoute()?.camp) {
     const TENT_COLORS = [[0.76, 0.68, 0.52], [0.72, 0.52, 0.31], [0.62, 0.65, 0.56]];
     const addTent = (s, lateral, w, h, l, tone) => {
@@ -952,29 +954,87 @@ export function createLandmarks(scene) {
       glowGeoms.push(lamp);
       scatterGrass(x, z, w * 0.8, w * 1.8, 14);
     };
-    addTent(LENGTH - 5, 12.6, 2.3, 1.75, 2.9, TENT_COLORS[1]);
-    addTent(LENGTH + 2, 10.8, 2.5, 1.9, 3.2, TENT_COLORS[0]);
-    addTent(LENGTH + 8, 14.2, 2.1, 1.6, 2.7, TENT_COLORS[2]);
-    addTent(LENGTH + 3.5, 17.4, 1.9, 1.5, 2.4, TENT_COLORS[0]);
-    // 营火：一圈石头 + 余烬 + 一盏暖灯
-    const fire = roadPoint(LENGTH + 0.6, 13.8);
-    const fy = heightAt(fire.x, fire.z);
-    for (let i = 0; i < 11; i++) {
-      const a = (i / 11) * Math.PI * 2 + range(-0.1, 0.1);
-      const px = fire.x + Math.cos(a) * 0.56, pz = fire.z + Math.sin(a) * 0.56;
-      addStone(V(px, heightAt(px, pz) + 0.08, pz), range(0.14, 0.2), range(0.09, 0.13), range(0.12, 0.17), rnd() * 6);
+    const addCamp = (baseS, side) => {
+      addTent(baseS - 5, side * 12.6, 2.3, 1.75, 2.9, TENT_COLORS[1]);
+      addTent(baseS + 2, side * 10.8, 2.5, 1.9, 3.2, TENT_COLORS[0]);
+      addTent(baseS + 8, side * 14.2, 2.1, 1.6, 2.7, TENT_COLORS[2]);
+      addTent(baseS + 3.5, side * 17.4, 1.9, 1.5, 2.4, TENT_COLORS[0]);
+      // 营火：一圈石头 + 余烬 + 一盏暖灯
+      const fire = roadPoint(baseS + 0.6, side * 13.8);
+      const fy = heightAt(fire.x, fire.z);
+      for (let i = 0; i < 11; i++) {
+        const a = (i / 11) * Math.PI * 2 + range(-0.1, 0.1);
+        const px = fire.x + Math.cos(a) * 0.56, pz = fire.z + Math.sin(a) * 0.56;
+        addStone(V(px, heightAt(px, pz) + 0.08, pz), range(0.14, 0.2), range(0.09, 0.13), range(0.12, 0.17), rnd() * 6);
+      }
+      const ember = new THREE.SphereGeometry(0.2, 9, 6);
+      ember.scale(1, 0.45, 1);
+      ember.translate(fire.x, fy + 0.12, fire.z);
+      glowGeoms.push(ember);
+      const flame = new THREE.ConeGeometry(0.15, 0.46, 7);
+      flame.translate(fire.x, fy + 0.36, fire.z);
+      glowGeoms.push(flame);
+      const light = new THREE.PointLight(0xffa45a, 0, 26, 2);
+      light.position.set(fire.x, fy + 1.1, fire.z);
+      group.add(light);
+      campLights.push(light);
+      scatterGrass(fire.x, fire.z, 1, 3, 22);
+    };
+    addCamp(LENGTH + 1, 1); // 终点营地
+    addCamp(24, -1);        // 起点前方营地（起点经幡杆旁）
+  }
+
+  // ── 荒原：右侧一道破旧木栅栏，远处的长直道 ──
+  if (routeId === 'huangyuan') {
+    const STEPS = 11;
+    for (let s = 34; s < LENGTH + 50; s += STEPS) {
+      const lat = 8.6 + Math.sin(s * 0.05) * 0.6;
+      const p = roadPoint(s, lat);
+      if (distToRoad(p.x, p.z) < 7.4) continue;
+      const gy = heightAt(p.x, p.z);
+      const post = new THREE.CylinderGeometry(0.045, 0.07, 1.2, 6);
+      post.rotateZ(range(-0.14, 0.14));
+      post.rotateX(range(-0.08, 0.08));
+      post.translate(p.x, gy + 0.48, p.z);
+      woodGeoms.push(post);
+      const q = roadPoint(s + STEPS, lat + Math.sin((s + STEPS) * 0.05) * 0.1);
+      if (s + STEPS < LENGTH + 50 && distToRoad(q.x, q.z) >= 7.4) {
+        const gy2 = heightAt(q.x, q.z);
+        const dx = q.x - p.x, dz = q.z - p.z, len = Math.hypot(dx, dz);
+        for (const hOff of [0.46, 0.86]) {
+          const rail = new THREE.BoxGeometry(len, 0.075, 0.045);
+          rail.rotateZ(Math.atan2(gy2 - gy, len));
+          rail.rotateY(-Math.atan2(dz, dx));
+          rail.translate((p.x + q.x) / 2, (gy + gy2) / 2 + hOff, (p.z + q.z) / 2);
+          woodGeoms.push(rail);
+        }
+      }
+      scatterGrass(p.x, p.z, 0.3, 1.6, 4);
     }
-    const ember = new THREE.SphereGeometry(0.2, 9, 6);
-    ember.scale(1, 0.45, 1);
-    ember.translate(fire.x, fy + 0.12, fire.z);
-    glowGeoms.push(ember);
-    const flame = new THREE.ConeGeometry(0.15, 0.46, 7);
-    flame.translate(fire.x, fy + 0.36, fire.z);
-    glowGeoms.push(flame);
-    campLight = new THREE.PointLight(0xffa45a, 0, 26, 2);
-    campLight.position.set(fire.x, fy + 1.1, fire.z);
-    group.add(campLight);
-    scatterGrass(fire.x, fire.z, 1, 3, 22);
+  }
+
+  // ── 天空之镜：湖滩上的盐堆 ──
+  if (routeId === 'mirror') {
+    for (let s = 56; s < LENGTH + 60; s += range(48, 96)) {
+      for (const side of [-1, 1]) {
+        const lat = side * (side > 0 ? range(8.4, 12.5) : range(8.2, 15));
+        const p = roadPoint(s + range(-6, 6), lat);
+        if (distToRoad(p.x, p.z) < 7.2) continue;
+        const gy = heightAt(p.x, p.z);
+        if (gy < 0.35 || gy > 4) continue;
+        const r = range(0.7, 1.7), h = r * range(0.42, 0.68);
+        const g = new THREE.ConeGeometry(r, h, 9, 2);
+        const pos = g.attributes.position;
+        for (let i = 0; i < pos.count; i++) {
+          const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+          const k = 1 + (hash3(Math.round(x * 50), Math.round(y * 50), Math.round(z * 50)) - 0.5) * 0.22;
+          pos.setXYZ(i, x * k, y, z * k);
+        }
+        g.computeVertexNormals();
+        g.translate(p.x, gy + h * 0.42, p.z);
+        saltGeoms.push(g);
+      }
+    }
   }
 
   // ───────── 材质与合批 ─────────
@@ -1040,6 +1100,7 @@ export function createLandmarks(scene) {
   merged(postGeoms, new THREE.MeshStandardMaterial({ map: makePostTexture(), roughness: 0.9 }), 'road-posts');
   merged(tentGeoms, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, side: THREE.DoubleSide }), 'camp-tents');
   merged(glowGeoms, new THREE.MeshBasicMaterial({ color: 0xffb768 }), 'camp-glow');
+  merged(saltGeoms, new THREE.MeshStandardMaterial({ color: '#e6e2d6', roughness: 0.95 }), 'salt-piles');
 
   // 枯草
   const grassGeom = makeGrassTuft(mulberry32(77));
@@ -1091,9 +1152,11 @@ export function createLandmarks(scene) {
   return {
     update(dt) {
       uniforms.uTime.value += Math.min(Math.max(dt || 0, 0), 0.1);
-      if (campLight) {
+      if (campLights.length) {
         const t = uniforms.uTime.value;
-        campLight.intensity = campBase * (0.86 + 0.1 * Math.sin(t * 9.3) + 0.06 * Math.sin(t * 17.1 + 1.2));
+        campLights.forEach((light, i) => {
+          light.intensity = campBase * (0.86 + 0.1 * Math.sin(t * 9.3 + i * 0.9) + 0.06 * Math.sin(t * 17.1 + 1.2 + i));
+        });
       }
     },
     setCampGlow(v) { campBase = v; },

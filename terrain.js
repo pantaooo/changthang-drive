@@ -10,7 +10,8 @@
 //   scree_diff              brown_mud_rocks_01
 
 import * as THREE from 'three';
-import { roadX, roadY, LENGTH, TERRAIN } from './route.js';
+import { roadX, roadY, LENGTH, TERRAIN, getRoute } from './route.js';
+import { rotateAzimuth, sunAzimuth } from './atmosphere.js';
 
 /* ------------------------------------------------------------------ 噪声 */
 
@@ -425,14 +426,15 @@ const vec3 M_SCREE = vec3(0.103, 0.079, 0.049);
 
 const TERRAIN_PARS = /* glsl */`
 uniform sampler2D tGround, tGroundN, tGravel, tGravelN, tSand, tRock, tRockN, tScree, tNoise;
-uniform vec3 uSunTint, uAmbTint;
-uniform float uWet, uSnow;
+uniform vec3 uSunTint, uAmbTint, uGroundTint;
+uniform float uWet, uSnow, uSnowBase;
 varying vec3 vW;
 varying vec3 vNw;
 varying vec4 vData;
 ${MEANS}
 vec3 gNw;
 float gRough;
+float gSnow;
 
 float vn(vec2 p) { return texture2D(tNoise, p / 256.0).r; }
 float lum(vec3 c) { return dot(c, vec3(0.3, 0.6, 0.1)); }
@@ -578,18 +580,25 @@ const TERRAIN_ALBEDO = /* glsl */`
     }
   }
 
+  // ---- 路段地表色调：荒原干黄、峡谷赭红、盐湖惨白……
+  col *= uGroundTint;
+  gSnow = 0.0;
+
   // ---- 阵雨打湿路面 / 飘雪积白
   if (uWet > 0.001) {
     float wetM = uWet * mix(0.3, 1.0, roadW) * (1.0 - 0.65 * smoothstep(2.6, 0.5, vW.y));
     col *= 1.0 - 0.34 * wetM;
     gRough = mix(gRough, 0.26, wetM * roadW * 0.85);
   }
-  if (uSnow > 0.001) {
+  if (uSnow > 0.001 || uSnowBase > 0.001) {
     float patchy = smoothstep(0.25, 0.75, vn(uv / 13.0 + 3.0) * 0.6 + vn(uv / 3.3) * 0.4);
-    float snowM = uSnow * smoothstep(0.5, 0.82, ng.y) * mix(0.4, 1.0, patchy) *
-      (1.0 - 0.8 * roadW) * smoothstep(3.0, 6.0, abs(lat));
-    col = mix(col, vec3(0.70, 0.76, 0.84) * (0.82 + 0.18 * n3), snowM);
+    // 天气降雪落在缓坡上；路段常年积雪连平地和路肩一起覆盖，只在陡坡露岩
+    float weatherM = uSnow * smoothstep(0.5, 0.82, ng.y) * mix(0.4, 1.0, patchy);
+    float baseM = uSnowBase * mix(0.45, 1.0, smoothstep(0.32, 0.76, ng.y)) * mix(0.62, 1.0, patchy);
+    float snowM = max(weatherM, baseM) * (1.0 - 0.86 * roadW) * smoothstep(2.6, 5.0, abs(lat));
+    col = mix(col, vec3(0.74, 0.80, 0.88) * (0.82 + 0.18 * n3), snowM);
     gRough = mix(gRough, 0.72, snowM);
+    gSnow = snowM;
   }
 
   diffuseColor.rgb = col;
@@ -613,10 +622,18 @@ vData = aData;`);
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = gRough;')
       .replace('#include <normal_fragment_maps>', 'normal = normalize((viewMatrix * vec4(gNw, 0.0)).xyz);')
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
-reflectedLight.directDiffuse *= vData.z * uSunTint;
+float snowTint = gSnow * 0.6;
+reflectedLight.directDiffuse *= vData.z * mix(uSunTint, vec3(1.0), snowTint);
 reflectedLight.directSpecular *= vData.z * 0.35;
-reflectedLight.indirectDiffuse *= vData.y * uAmbTint;
-reflectedLight.directDiffuse *= mix(1.0, vData.y, 0.45);`);
+reflectedLight.indirectDiffuse *= vData.y * mix(uAmbTint, vec3(0.92, 0.96, 1.04), snowTint);
+reflectedLight.directDiffuse *= mix(1.0, vData.y, 0.45);
+if (gSnow > 0.001) {
+  // 雪面接近中性反光：日照金山的暖橙日光下把雪往冷白拉回，只有一点余晖
+  float sl = dot(reflectedLight.directDiffuse, vec3(0.3, 0.59, 0.11));
+  reflectedLight.directDiffuse = mix(reflectedLight.directDiffuse, vec3(sl) * vec3(0.94, 0.99, 1.09), gSnow * 0.8);
+  float al = dot(reflectedLight.indirectDiffuse, vec3(0.3, 0.59, 0.11));
+  reflectedLight.indirectDiffuse = mix(reflectedLight.indirectDiffuse, vec3(al) * vec3(0.88, 0.95, 1.09), gSnow * 0.65);
+}`);
   };
   m.customProgramCacheKey = () => 'ct-terrain';
   return m;
@@ -624,6 +641,7 @@ reflectedLight.directDiffuse *= mix(1.0, vData.y, 0.45);`);
 
 /* ------------------------------------------------------------------ 地面网格 */
 
+// 烘焙阴影用的太阳方向：随路段天空朝向旋转，在 createTerrain 开头按当前路段重设
 const SUN = new THREE.Vector3(-0.8, 0.53, 0.38).normalize();
 
 function bakeLighting(st) {
@@ -1219,12 +1237,16 @@ export async function createTerrain(scene, assets, panorama) {
     tGround: { value: T.ground }, tGroundN: { value: T.groundN }, tGravel: { value: T.gravel }, tGravelN: { value: T.gravelN },
     tSand: { value: T.sand }, tRock: { value: T.rockT }, tRockN: { value: T.rockN }, tScree: { value: T.scree },
     tNoise: { value: noiseTex }, uTime,
-    uSunTint: sunVec(1.08, 0.99, 0.86), uAmbTint: sunVec(1.05, 0.99, 0.92), uWet: { value: 0 }, uSnow: { value: 0 },
+    uSunTint: sunVec(1.08, 0.99, 0.86), uAmbTint: sunVec(1.05, 0.99, 0.92),
+    uGroundTint: { value: new THREE.Vector3().fromArray(TERRAIN.ground?.tint ?? [1, 1, 1]) },
+    uWet: { value: 0 }, uSnow: { value: 0 }, uSnowBase: { value: TERRAIN.ground?.snow ?? 0 },
   };
 
   const root = new THREE.Group();
   root.name = 'terrain';
 
+  SUN.set(-0.8, 0.53, 0.38).normalize();
+  rotateAzimuth(SUN, sunAzimuth(getRoute()));
   NCHUNK = chunksFor(LENGTH);
   strips = null; // 路段切换：丢弃上一段的网格缓存
   const g = buildGrids();
@@ -1288,6 +1310,7 @@ export async function createTerrain(scene, assets, panorama) {
     uLapColor: sunVec(0.62, 0.66, 0.6),
   };
   const water = buildWater(makeWaterMaterial(waterUniforms));
+  const tintTmpA = new THREE.Vector3(), tintTmpB = new THREE.Vector3();
   root.add(water);
   root.updateMatrixWorld(true);
   scene.add(root);
@@ -1335,12 +1358,15 @@ export async function createTerrain(scene, assets, panorama) {
     uniforms.uAmbTint.value.fromArray(a.ambTint);
     uniforms.uWet.value = a.wet;
     uniforms.uSnow.value = a.snow;
+    uniforms.uSnowBase.value = TERRAIN.ground?.snow ?? 0;
     waterUniforms.uSun.value.copy(a.sunDir);
-    waterUniforms.uBodyTint.value.fromArray(a.water.body);
-    waterUniforms.uReflTint.value.fromArray(a.water.refl);
+    const wt = TERRAIN.water?.tint ?? [1, 1, 1];
+    waterUniforms.uBodyTint.value.fromArray(a.water.body).multiply(tintTmpA.set(wt[0], wt[1], wt[2]));
+    waterUniforms.uReflTint.value.fromArray(a.water.refl)
+      .multiply(tintTmpB.set((1 + wt[0]) / 2, (1 + wt[1]) / 2, (1 + wt[2]) / 2));
     waterUniforms.uSpecColor.value.fromArray(a.water.spec);
     waterUniforms.uSpecScale.value = a.water.specScale;
-    waterUniforms.uLapColor.value.fromArray(a.water.lap);
+    waterUniforms.uLapColor.value.fromArray(a.water.lap).multiply(tintTmpA.set(wt[0], wt[1], wt[2]));
     waterUniforms.uGlowColor.value.fromArray(a.glow.color);
     waterUniforms.uGlowStrength.value = a.glow.strength;
     waterUniforms.uGlowTight.value = a.glow.tight;
@@ -1348,5 +1374,5 @@ export async function createTerrain(scene, assets, panorama) {
     waterUniforms.uHaze.value = a.haze;
   }
 
-  return { root, update, obstacles, setSky, setAtmosphere };
+  return { root, update, obstacles, setSky, setAtmosphere, uniforms };
 }
