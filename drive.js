@@ -1,4 +1,4 @@
-// Off-road vehicle dynamics, contact shadow, tyre dust, audio and collision debug.
+// Adventure scooter dynamics, contact shadow, tyre dust, audio and collision debug.
 //
 // Single frame convention (everything below goes through basis()):
 //   s = -z, +X is right. heading h = 0 looks down -Z; h > 0 is turned right.
@@ -8,14 +8,14 @@ import * as THREE from 'three';
 import { roadX, roadY, LENGTH } from './route.js';
 import { heightAt } from './terrain.js';
 
+import { WHEELBASE, FRONT_RADIUS, REAR_RADIUS, HALF_LENGTH as HALF_L, HALF_WIDTH as HALF_W } from './bike.js';
+
 const ROAD_HALF = 3.8;
-const TRACK = 1.65, WHEELBASE = 2.78;
-const HALF_W = 1.0, HALF_L = 2.35;      // collision box
 const BOUND_LAT = 11;
 const S_MIN = -8, S_MAX = LENGTH + 6;
 const V_MAX = 31.2;                     // ~110 km/h
 const V_OFF = 12;                       // shoulder cruising limit
-const V_REV = 8;
+const V_REV = 1.45; // walking backwards
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -40,12 +40,8 @@ export function createDrive(scene, car, obstacles = []) {
   let freeTime = 0, offAmt = 0, impact = 0, wasHit = false;
   const spring = { heave: 0, heaveV: 0, pitch: 0, pitchV: 0, roll: 0, rollV: 0 };
 
-  // Optional: if the main program sets car.userData.body (a child holding the shell but
-  // not the wheels), visible suspension travel goes there and the root stays on the ground.
-  let bodyNode = null;
-  const bodyBase = { y: 0, q: new THREE.Quaternion() };
+  const body = car.userData.body;
   const euler = new THREE.Euler(0, 0, 0, 'YXZ');
-  const tmpQ = new THREE.Quaternion();
 
   const dust = createDust(scene);
   const shadow = createContactShadow(scene);
@@ -170,15 +166,16 @@ export function createDrive(scene, car, obstacles = []) {
     throttle = damp(throttle, target, target === 0 ? 18 : 11, dt);
 
     let a = 0, resist = 0.6 + 0.0011 * v * v;
-    if (throttle > 0.001 && !braking) a += throttle * 8.0 * Math.max(0, 1 - Math.pow(Math.max(0, v) / V_MAX, 2.6));
-    if (throttle < -0.001 && !braking) a += throttle * 4.6 * Math.max(0, 1 - Math.pow(Math.max(0, -v) / V_REV, 2));
+    if (throttle > 0.001 && !braking) a += throttle * 6.2 * Math.max(0, 1 - Math.pow(Math.max(0, v) / V_MAX, 2.6));
+    if (throttle < -0.001 && !braking) a += throttle * 3.5 * Math.max(0, 1 - Math.pow(Math.max(0, -v) / V_REV, 2));
     if (Math.abs(throttle) > 0.2 && !braking) resist *= 0.3;
     if (braking) resist += 11.5 * (back || gas); // 倒车中踩油门同样是刹车
-    if (hand) { resist += 6.5; a *= 0.3; }
+    if (hand) { resist += 6.5; a = 0; }
     resist += offAmt * (0.9 + Math.max(0, Math.abs(v) - V_OFF) * 0.55);
 
     const b = basis(h);
-    const grade = (ground(x + b.fx * 1.4, z + b.fz * 1.4) - ground(x - b.fx * 1.4, z - b.fz * 1.4)) / 2.8;
+    const w = WHEELBASE / 2;
+    const grade = (ground(x + b.fx * w, z + b.fz * w) - ground(x - b.fx * w, z - b.fz * w)) / WHEELBASE;
     const moving = target !== 0 || Math.abs(v) > 0.35;
     if (moving) a -= clamp(grade, -0.3, 0.3) * 3.2;
 
@@ -194,9 +191,8 @@ export function createDrive(scene, car, obstacles = []) {
     const av = Math.abs(v);
     const aLat = lerp(9.2, 6.5, offAmt);
     const maxAngle = Math.min(0.56, Math.atan(WHEELBASE * aLat / Math.max(1, v * v)));
-    drive.wheelAngle = drive.steer * lerp(maxAngle, 0.5, hand ? 0.35 : 0);
-    let yawTarget = v / WHEELBASE * Math.tan(drive.steer * maxAngle);
-    if (hand && av > 5) yawTarget *= 1.55;
+    drive.wheelAngle = drive.steer * maxAngle;
+    let yawTarget = v / WHEELBASE * Math.tan(drive.wheelAngle);
 
     // gentle road-following help: heading only (never pulls to the centre line),
     // capped rate, only with hands off the direction keys and already roughly aligned.
@@ -211,7 +207,7 @@ export function createDrive(scene, car, obstacles = []) {
     h = wrap(h + yawRate * dt);
 
     // lateral slip: inertia pushes outward, tyres recover it
-    const grip = hand ? 2.1 : lerp(9.5, 5.5, offAmt);
+    const grip = hand ? 5 : lerp(9.5, 5.5, offAmt);
     vLat -= yawRate * v * dt * (hand ? 0.75 : 0.42);
     vLat *= Math.exp(-grip * dt);
     vLat = clamp(vLat, -7, 7);
@@ -246,7 +242,9 @@ export function createDrive(scene, car, obstacles = []) {
     wasHit = hit;
     stepSpring('heave', bumpA * rough * 0.028, 150, 13, dt);
     stepSpring('pitch', clamp(accel * 0.0047, -0.055, 0.034) + bumpB * rough * 0.012, 95, 11, dt);
-    stepSpring('roll', clamp(drive.speed * yawRate * 0.0058, -0.06, 0.06) + bumpA * rough * 0.016, 85, 10.5, dt);
+    // 转弯向内倾，慢速挪车时保持直立。右转对应本地 Z 轴负旋转。
+    const bank = -Math.atan(drive.speed * yawRate / 9.81) * smooth(1.5, 6, av);
+    stepSpring('roll', clamp(bank, -0.61, 0.61), 105, 19, dt);
     impact *= Math.exp(-5 * dt);
   }
 
@@ -257,39 +255,18 @@ export function createDrive(scene, car, obstacles = []) {
 
   function pose() {
     const b = basis(h);
-    const at = (r, f) => ground(x + b.rx * r + b.fx * f, z + b.rz * r + b.fz * f);
-    const t = TRACK / 2, w = WHEELBASE / 2;
-    const fl = at(-t, w), fr = at(t, w), rl = at(-t, -w), rr = at(t, -w);
-    const mean = (fl + fr + rl + rr) / 4;
-    const slopeF = (fl + fr - rl - rr) / (2 * WHEELBASE);
-    const slopeR = (fr + rr - fl - rl) / (2 * TRACK);
-    // a rigid plane cannot touch a twisted patch with all four tyres: split the error
-    const twist = Math.abs(fl - fr - rl + rr) / 4;
-    const groundPitch = Math.atan(slopeF);
-    const groundRoll = Math.atan(slopeR * Math.cos(groundPitch));
-    let y = mean + twist * 0.5;
-
-    const node = car.userData.body && car.userData.body.isObject3D ? car.userData.body : null;
-    if (node !== bodyNode) {
-      if (bodyNode) { bodyNode.position.y = bodyBase.y; bodyNode.quaternion.copy(bodyBase.q); }
-      bodyNode = node;
-      if (node) { bodyBase.y = node.position.y; bodyBase.q.copy(node.quaternion); }
+    const w = WHEELBASE / 2;
+    const front = ground(x + b.fx * w, z + b.fz * w);
+    const rear = ground(x - b.fx * w, z - b.fz * w);
+    const pitch = Math.atan((front - rear) / WHEELBASE);
+    // 两轮共用地面中心线，倾斜时补偿圆胎肩的接地点高度。
+    const lift = 0.065 * (1 - Math.cos(spring.roll));
+    car.position.set(x, (front + rear) / 2 + lift, z);
+    car.quaternion.setFromEuler(euler.set(pitch, -h, spring.roll));
+    if (body) {
+      body.position.y = clamp(spring.heave, -0.025, 0.025);
+      body.rotation.x = spring.pitch;
     }
-    let pitch = groundPitch, roll = groundRoll;
-    if (node) {
-      node.position.y = bodyBase.y + clamp(spring.heave, -0.07, 0.07);
-      euler.set(spring.pitch, 0, spring.roll);
-      node.quaternion.copy(tmpQ.setFromEuler(euler)).multiply(bodyBase.q);
-    } else {
-      // whole rig moves, tyres included: keep travel small so they stay planted
-      const dp = clamp(spring.pitch * 0.45, -0.018, 0.018);
-      const dr = clamp(spring.roll * 0.5, -0.025, 0.025);
-      pitch += dp; roll += dr;
-      y += clamp(spring.heave * 0.5, -0.012, 0.022) + (Math.abs(dp) * w + Math.abs(dr) * t) * 0.5;
-    }
-    car.position.set(x, y, z);
-    euler.set(pitch, -h, roll);
-    car.quaternion.setFromEuler(euler);
 
     drive.s = -z;
     drive.lean.pitch = spring.pitch; drive.lean.roll = spring.roll; drive.lean.heave = spring.heave;
@@ -302,13 +279,18 @@ export function createDrive(scene, car, obstacles = []) {
     const n = Math.ceil(dt * 60 - 1e-6) || 1;
     for (let i = 0; i < n; i++) physics(dt / n, input);
     pose();
-    drive.wheelSpin = (drive.wheelSpin + drive.speed * dt / 0.42) % (Math.PI * 2);
+    drive.frontSpin = (drive.frontSpin + drive.speed * dt / FRONT_RADIUS) % (Math.PI * 2);
+    drive.wheelSpin = (drive.wheelSpin + drive.speed * dt / REAR_RADIUS) % (Math.PI * 2);
     const slip = Math.max(Math.abs(vLat), input.hand && Math.abs(drive.speed) > 2 ? 3 : 0);
     const launch = (input.gas || input.throttle > 0) && drive.speed >= 0 && drive.speed < 7 ? Math.max(0, throttle) * (1 - drive.speed / 7) : 0;
     dust.emit(dt, { x, z, b: basis(h), speed: drive.speed, vLat, slip, off: offAmt, launch });
     dust.update(dt);
     shadow.update(x, z, basis(h));
-    audio.update(dt, { speed: drive.speed, throttle: Math.abs(throttle), off: offAmt, slip, launch });
+    // CVT 起步后保持动力区转速，巡航收油时回落，不模拟固定挡位。
+    const load = drive.brake ? 0 : Math.max(0, throttle);
+    const targetRpm = Math.max(1500 + Math.max(0, drive.speed) * 145, 1500 + load * (3800 + 2100 * smooth(8, V_MAX, drive.speed)));
+    drive.rpm = damp(drive.rpm, targetRpm, 6, dt);
+    audio.update(dt, { speed: drive.speed, rpm: drive.rpm, load, off: offAmt, slip });
     updateDebug();
   }
 
@@ -318,7 +300,8 @@ export function createDrive(scene, car, obstacles = []) {
     vLat = yawRate = throttle = freeTime = offAmt = impact = 0;
     wasHit = false;
     for (const k in spring) spring[k] = 0;
-    drive.speed = drive.steer = drive.wheelAngle = drive.wheelSpin = 0;
+    drive.speed = drive.steer = drive.wheelAngle = drive.wheelSpin = drive.frontSpin = 0;
+    drive.rpm = 1500;
     drive.brake = drive.offroad = false;
     dust.clear();
     indexObstacles();
@@ -377,8 +360,8 @@ export function createDrive(scene, car, obstacles = []) {
   const drive = {
     speed: 0, steer: 0, brake: false, s: 0, offroad: false,
     // extras for the main program's wheel models (radians)
-    wheelAngle: 0,   // front wheels, positive = right -> wheel.rotation.y = -wheelAngle
-    wheelSpin: 0,    // rolling angle, positive = forward -> wheel.rotation.x = -wheelSpin
+    wheelAngle: 0,   // front wheel, positive = right -> wheel.rotation.y = -wheelAngle
+    frontSpin: 0, wheelSpin: 0,    // rolling angle, positive = forward -> wheel.rotation.x = -wheelSpin
     lean: { pitch: 0, roll: 0, heave: 0 },
     reset,
     step,
@@ -396,21 +379,16 @@ export function createDrive(scene, car, obstacles = []) {
 
 // ============================ contact shadow ============================
 function createContactShadow(scene) {
-  const W = 3.1, L = 5.7, NX = 11, NZ = 19;
+  const W = 1.35, L = 2.8, NX = 11, NZ = 19;
   const TW = 64, TH = 128;
   const data = new Uint8Array(TW * TH * 4);
   for (let j = 0; j < TH; j++) {
     for (let i = 0; i < TW; i++) {
       const lx = ((i + 0.5) / TW - 0.5) * W, lz = ((j + 0.5) / TH - 0.5) * L;
-      // rounded-rectangle soft occlusion under the chassis
-      const qx = Math.abs(lx) - 0.55, qz = Math.abs(lz) - 1.75;
-      const d = Math.hypot(Math.max(qx, 0), Math.max(qz, 0)) + Math.min(Math.max(qx, qz), 0) - 0.35;
-      let a = 0.5 * (1 - smooth(-0.35, 0.55, d));
-      for (const wx of [-TRACK / 2, TRACK / 2]) {
-        for (const wz of [-WHEELBASE / 2, WHEELBASE / 2]) {
-          const t = Math.hypot((lx - wx) / 0.3, (lz - wz) / 0.46);
-          a = 1 - (1 - a) * (1 - 0.6 * Math.exp(-t * t * 1.5));
-        }
+      let a = 0.46 * Math.exp(-((lx / 0.31) ** 2 + (lz / 0.73) ** 2));
+      for (const wz of [-WHEELBASE / 2, WHEELBASE / 2]) {
+        const t = Math.hypot(lx / 0.135, (lz - wz) / 0.24);
+        a = 1 - (1 - a) * (1 - 0.78 * Math.exp(-t * t));
       }
       const edge = smooth(0, 0.2, Math.min(W / 2 - Math.abs(lx), L / 2 - Math.abs(lz)));
       data[(j * TW + i) * 4 + 3] = Math.round(a * edge * 255);
@@ -547,8 +525,8 @@ function createDust(scene) {
   function spawn(e, side, kind, strength) {
     const i = next; next = (next + 1) % N;
     if (life[i] <= 0) live++;
-    const f = e.speed >= -0.3 ? -WHEELBASE / 2 - 0.38 : WHEELBASE / 2 + 0.38;
-    const r = side * TRACK / 2 + rnd(-0.18, 0.18);
+    const f = -WHEELBASE / 2 - 0.14;
+    const r = rnd(-0.07, 0.07);
     const { b } = e;
     const px = e.x + b.rx * r + b.fx * f, pz = e.z + b.rz * r + b.fz * f;
     const gy = ground(px, pz);
@@ -562,8 +540,8 @@ function createDust(scene) {
     vel[i * 3 + 2] = b.fz * carry + b.rz * out + rnd(-0.4, 0.4);
     age[i] = 0;
     life[i] = kind ? rnd(0.35, 0.8) : rnd(0.9, 2.3);
-    size0[i] = kind ? rnd(0.025, 0.07) : rnd(0.35, 0.65) * (1 + 0.35 * wake);
-    alpha0[i] = kind ? 0.9 : rnd(0.18, 0.32) * (0.5 + 0.5 * Math.min(1, strength)) * (1 + 0.45 * wake);
+    size0[i] = kind ? rnd(0.025, 0.07) : rnd(0.19, 0.38) * (1 + 0.35 * wake);
+    alpha0[i] = kind ? 0.9 : rnd(0.12, 0.24) * (0.5 + 0.5 * Math.min(1, strength)) * (1 + 0.45 * wake);
     info[i * 4 + 2] = Math.random();
     info[i * 4 + 3] = kind;
   }
@@ -573,7 +551,7 @@ function createDust(scene) {
       const av = Math.abs(e.speed);
       const strength = clamp(smooth(1.5, 24, av) * (0.75 + e.off * 0.8) + smooth(1, 4, e.slip) * 0.7 + e.launch * 0.8, 0, 1.6);
       if (strength < 0.02) return;
-      acc += dt * strength * 190;
+      acc += dt * strength * 95;
       gritAcc += dt * strength * (30 + e.off * 80);
       while (acc >= 1) { acc -= 1; spawn(e, Math.random() < 0.5 ? -1 : 1, 0, strength); }
       while (gritAcc >= 1) { gritAcc -= 1; spawn(e, Math.random() < 0.5 ? -1 : 1, 1, strength); }
@@ -614,8 +592,7 @@ function createDust(scene) {
 // ================================ audio ================================
 function createAudio() {
   let ctx = null, n = null, on = false, timer = 0;
-  let gear = 0, rpm = 850, shift = 0, clock = 0;
-  const TOPS = [6.5, 12.5, 18.5, 24.5, 33];
+  let clock = 0;
 
   function noiseBuffer(seconds, fill) {
     const len = Math.floor(ctx.sampleRate * seconds);
@@ -649,7 +626,7 @@ function createAudio() {
     const engGain = node('createGain', { gain: 0.08 });
     const mix = node('createGain', { gain: 0.6 });
     chain(mix, shaper, engFilter, engGain, master);
-    const osc = [['sawtooth', 1, 0.42], ['square', 0.5, 0.28], ['sine', 0.5, 0.75], ['triangle', 2.01, 0.14]].map(([type, ratio, level]) => {
+    const osc = [['sawtooth', 1, 0.52], ['square', 2, 0.18], ['sine', 2, 0.68], ['triangle', 4.02, 0.18]].map(([type, ratio, level]) => {
       const o = node('createOscillator', { type, frequency: 28 * ratio });
       const g = node('createGain', { gain: level });
       chain(o, g, mix);
@@ -712,21 +689,11 @@ function createAudio() {
       clock += dt;
       if (!on || !ctx) return;
       const av = Math.abs(s.speed);
-      shift = Math.max(0, shift - dt);
-      if (s.speed < -0.2) gear = 0;
-      else if (!shift) {
-        if (gear < TOPS.length - 1 && av > TOPS[gear]) { gear++; shift = 0.22; }
-        else if (gear > 0 && av < TOPS[gear - 1] - 1.8) { gear--; shift = 0.16; }
-      }
-      const low = gear ? TOPS[gear - 1] * 0.55 : 0;
-      let target = 850 + clamp((av - low) / (TOPS[gear] - low), 0, 1.05) * 3000;
-      target = Math.max(target, 850 + s.throttle * (gear === 0 ? 1100 : 500), 850 + s.launch * 1500);
-      rpm = damp(rpm, target, shift ? 14 : 9, dt);
-      const f = rpm / 30;                                    // four-cylinder firing rate
+      const { rpm, load } = s;
+      const f = rpm / 120; // 四冲程单缸，每两转点火一次
       for (const { o, ratio } of n.osc) to(o.frequency, f * ratio, 0.025);
-      const load = shift ? s.throttle * 0.25 : s.throttle;
-      to(n.engFilter.frequency, 170 + rpm * 0.12 + load * 520);
-      to(n.engGain.gain, 0.085 + load * 0.11 + rpm * 0.000012, 0.04);
+      to(n.engFilter.frequency, 160 + rpm * 0.075 + load * 290);
+      to(n.engGain.gain, 0.085 + load * 0.09 + rpm * 0.000007, 0.04);
       const roll = smooth(0.3, 24, av);
       to(n.road.g.gain, roll * (0.11 + s.off * 0.14));
       to(n.road.f.frequency, 420 + av * 18 - s.off * 150);

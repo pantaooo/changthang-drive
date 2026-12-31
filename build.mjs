@@ -105,7 +105,7 @@ if (WEB) {
   const tag = '<script>/*BUNDLE*/</script>';
   if (!page.includes(tag)) throw new Error(`index.html 中找不到 ${tag}`);
   jsName = `game-${createHash('sha256').update(parts.BUNDLE).digest('hex').slice(0, 16)}.js`;
-  page = page.replace(tag, () => `<script src="/assets/${jsName}"></script>`);
+  page = page.replace(tag, () => `<script src="./assets/${jsName}"></script>`);
 }
 
 // 单次替换 + 函数返回值：内容里的 $& 或占位符不会被二次处理

@@ -16,8 +16,8 @@ const SUN_DIR = new THREE.Vector3(-0.8, 0.53, 0.38).normalize();
 const SHADOW_SPAN = 50, SHADOW_MAP = 2048, SUN_DISTANCE = 80;
 const ENV_INTENSITY = 0.28;
 
-const CAR_HEIGHT = 2.5, CAR_HALF_LENGTH = 2.35, PIVOT_HEIGHT = CAR_HEIGHT / 2;
-const COCKPIT_FOV = 64, COCKPIT_NEAR = 0.035, COCKPIT_PITCH = THREE.MathUtils.degToRad(-3);
+const PIVOT_HEIGHT = 0.84;
+const COCKPIT_FOV = 73, COCKPIT_NEAR = 0.025, COCKPIT_PITCH = THREE.MathUtils.degToRad(-12);
 const CHASE_NEAR = 0.3, FAR = 6000;
 const PAD_LOOK_YAW = 2.4, PAD_LOOK_PITCH = 1.2; // 右摇杆推满的环视角速度（弧度/秒）
 
@@ -54,7 +54,7 @@ const ui = createUI(action, input);
 // ---------------------------------------------------------------- 输入
 const held = new Set();
 const drag = { id: null, x: 0, y: 0 };
-const view = { yaw: 0, pitch: 0, zoom: 1, idle: 10, heading: 0, pivotY: 0, lag: 0 };
+const view = { intro: 0, yaw: 0, pitch: 0, zoom: 1, idle: 10, heading: 0, pivotY: 0, lag: 0 };
 const gamepad = createGamepad();
 let pad = { connected: false, type: 'generic' };
 
@@ -157,7 +157,7 @@ canvas.addEventListener('wheel', (e) => {
   e.preventDefault();
   if (state.cockpit) return;
   const pixels = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1);
-  view.zoom = clamp(view.zoom * Math.exp(pixels * 0.001), 0.65, 1.9);
+  view.zoom = clamp(view.zoom * Math.exp(pixels * 0.001), 0.56, 1.9);
 }, { passive: false });
 
 // ---------------------------------------------------------------- 手柄
@@ -196,9 +196,9 @@ function action(name) {
   switch (name) {
     case 'camera':
       state.cockpit = !state.cockpit;
-      view.yaw = view.pitch = 0;
+      view.intro = view.yaw = view.pitch = 0;
       applyLens();
-      vehicle.update(0, drive.speed, drive.steer, drive.brake, state.cockpit);
+      vehicle.update(drive, state.cockpit);
       updateCamera(0);
       land.update(0, camera);
       break;
@@ -244,16 +244,19 @@ function restart(s) {
   drive.finished = false;
   drive.reset(s);
   syncSound();
-  settle();
+  settle(s === 0 && !state.cockpit);
 }
 
 /** 瞬移后让模型、相机、地形与阴影立即到位，不带阻尼残留。 */
-function settle() {
-  view.yaw = view.pitch = view.lag = 0;
+function settle(intro = false) {
+  // 起点先展示左后侧，起步后平滑回到跟随视角。
+  view.intro = intro ? 1 : 0;
+  view.yaw = intro ? -0.73 : 0;
+  view.pitch = view.lag = 0;
   view.idle = 10;
   view.heading = carHeading();
   view.pivotY = vehicle.root.position.y + PIVOT_HEIGHT;
-  vehicle.update(0, drive.speed, drive.steer, drive.brake, state.cockpit);
+  vehicle.update(drive, state.cockpit);
   vehicle.invalidateMirrors();
   updateCamera(0);
   land.update(0, camera);
@@ -265,28 +268,21 @@ const forward = new THREE.Vector3();
 const offset = new THREE.Vector3();
 const lookEuler = new THREE.Euler(0, 0, 0, 'YXZ');
 const lookQuat = new THREE.Quaternion();
-const framing = { fov: 46, pitch: 0, height: 4.4, back: 12.8 };
+const framing = {};
 
 function carHeading() {
   forward.set(0, 0, -1).applyQuaternion(vehicle.root.quaternion);
   return Math.atan2(forward.x, -forward.z);
 }
 
-// 由屏幕构图反解追车机位（屏幕 y 自上而下 0..1）：地平线、车底、车顶中部各落在指定高度。
+// 跟随时给弯道留出视野，竖屏提高车身位置以避开触控区。
 function computeFraming(aspect) {
   const narrow = clamp((1.3 - aspect) / 0.8, 0, 1);
-  const mix = THREE.MathUtils.lerp;
-  const fov = mix(46, 58, narrow);
-  const horizonY = mix(0.375, 0.37, narrow);
-  const bottomY = mix(0.85, 0.76, narrow); // 竖屏抬高车身，给触屏按钮留位置
-  const roofY = mix(0.55, 0.54, narrow);
-  const half = Math.tan(THREE.MathUtils.degToRad(fov / 2));
-  const pitch = Math.atan((0.5 - horizonY) * 2 * half);
-  const slope = (y) => Math.tan(pitch + Math.atan((y - 0.5) * 2 * half));
-  const bottom = slope(bottomY), roof = slope(roofY);
-  const roofOffset = 2; // 车顶中部距车尾约 2 m
-  const rear = (CAR_HEIGHT + roof * roofOffset) / (bottom - roof);
-  Object.assign(framing, { fov, pitch, height: bottom * rear, back: rear + CAR_HALF_LENGTH });
+  framing.fov = 46 + narrow * 12;
+  framing.pitch = 0.112 + narrow * 0.058;
+  framing.height = 1.97 + narrow * 0.28;
+  framing.back = 5.41 + narrow * 0.42;
+  framing.introDistance = 3.56 + narrow * 0.97;
 }
 
 function applyLens() {
@@ -299,11 +295,12 @@ function updateCamera(dt) {
   const car = vehicle.root;
   if (drag.id === null && !state.paused) {
     view.idle += dt;
-    if (view.idle > 1.2) {
+    if (view.idle > 1.2 && (state.started || state.cockpit)) {
       view.yaw = approach(view.yaw, 0, 2.4, dt);
       view.pitch = approach(view.pitch, 0, 2.4, dt);
     }
   }
+  if (state.started) view.intro = approach(view.intro, 0, 2.4, dt);
   view.heading = wrapAngle(view.heading + wrapAngle(carHeading() - view.heading) * (1 - Math.exp(-5 * dt)));
   view.pivotY = approach(view.pivotY, car.position.y + PIVOT_HEIGHT, 9, dt);
   view.lag = approach(view.lag, clamp(drive.speed * 0.03, -0.3, 0.9), 2.5, dt);
@@ -311,14 +308,17 @@ function updateCamera(dt) {
   if (state.cockpit) {
     car.updateWorldMatrix(true, false);
     camera.position.copy(vehicle.eye).applyMatrix4(car.matrixWorld);
-    lookEuler.set(COCKPIT_PITCH + view.pitch, view.yaw, 0);
+    // 骑手头部抵消部分压弯角，避免地平线随车身大幅倾斜。
+    lookEuler.set(COCKPIT_PITCH + view.pitch, view.yaw, -drive.lean.roll * 0.72, 'ZYX');
     camera.quaternion.copy(car.quaternion).multiply(lookQuat.setFromEuler(lookEuler));
   } else {
     const yaw = view.yaw - view.heading;
-    offset.set(0, framing.height - PIVOT_HEIGHT, framing.back + view.lag).multiplyScalar(view.zoom);
-    offset.applyEuler(lookEuler.set(view.pitch, yaw, 0));
+    const back = THREE.MathUtils.lerp(framing.back + view.lag, framing.introDistance, view.intro);
+    const height = THREE.MathUtils.lerp(framing.height, 1.31, view.intro);
+    offset.set(0, height - PIVOT_HEIGHT, back).multiplyScalar(view.zoom);
+    offset.applyEuler(lookEuler.set(view.pitch, yaw, 0, 'YXZ'));
     camera.position.set(car.position.x, view.pivotY, car.position.z).add(offset);
-    let tilt = view.pitch - framing.pitch;
+    let tilt = view.pitch - THREE.MathUtils.lerp(framing.pitch, 0.128, view.intro);
     const floor = heightAt(camera.position.x, camera.position.z) + 0.9;
     if (camera.position.y < floor) {
       tilt -= Math.atan2(floor - camera.position.y, Math.max(1, Math.hypot(offset.x, offset.z)));
@@ -432,7 +432,7 @@ function simulate(dt, controls) {
         syncSound();
       }
     }
-    vehicle.update(dt, drive.speed, drive.steer, drive.brake, state.cockpit);
+    vehicle.update(drive, state.cockpit);
     props.update(dt);
   }
   updateCamera(dt);
@@ -468,12 +468,12 @@ function updateUI() {
 
 function render() {
   renderer.render(scene, camera);
-  // 后视镜只在车内刷新（限频在 vehicle 内），放在主画面之后以复用本帧阴影。
+  // 后视镜只在骑手视角刷新（限频在 vehicle 内），放在主画面之后以复用本帧阴影。
   if (!state.cockpit) return;
   const firstMirrorFrame = vehicle.renderMirrors(renderer, scene, performance.now(), state.paused);
   sky.position.copy(camera.position); // 天空球跟随过后置相机，移回主相机
   sky.updateMatrixWorld();
-  if (firstMirrorFrame) renderer.render(scene, camera); // 刚进车内：本帧就显示镜像
+  if (firstMirrorFrame) renderer.render(scene, camera); // 刚切到骑手视角：本帧就显示镜像
 }
 
 function resize() {
@@ -514,7 +514,7 @@ async function boot() {
 
   land = await createTerrain(scene, assets, panorama);
   props = createLandmarks(scene);
-  vehicle = createVehicle();
+  vehicle = createVehicle(scene.environment);
   scene.add(vehicle.root);
   drive = createDrive(scene, vehicle.root, [...(land.obstacles ?? []), ...(props.obstacles ?? [])]);
 

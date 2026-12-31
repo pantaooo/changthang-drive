@@ -1,3 +1,4 @@
+import { gearFor } from './bike.js';
 import { roadX, roadY, LENGTH } from './route.js';
 
 const BASE_ALTITUDE = 4718;
@@ -64,12 +65,6 @@ function formatTime(seconds) {
   const m = Math.floor(tenths / 600);
   const s = ((tenths % 600) / 10).toFixed(1).padStart(4, '0');
   return `${String(m).padStart(2, '0')}:${s}`;
-}
-
-function gearFor(speed, kmh) {
-  if (speed < -0.3) return 'R';
-  if (speed < 0.3) return 'N';
-  return `D${1 + [23, 45, 67, 88].filter((limit) => kmh >= limit).length}`;
 }
 
 export function createUI(action, input) {
@@ -141,7 +136,7 @@ export function createUI(action, input) {
     el['help-toggle'].setAttribute('aria-expanded', String(open));
   }
 
-  // 鼠标点击不抢焦点，避免之后的空格（手刹）误触按钮
+  // 鼠标点击不抢焦点，避免之后的空格（后刹）误触按钮
   root.addEventListener('mousedown', (event) => {
     if (event.target.closest('button')) event.preventDefault();
   });
@@ -277,7 +272,7 @@ export function createUI(action, input) {
     root.classList.toggle('is-cockpit', !!state.cockpit);
     el.restore.hidden = !state.hidden || overlay !== null;
 
-    const camera = state.cockpit ? '切换至车外视角' : '切换至车内视角';
+    const camera = state.cockpit ? '切换至跟随视角' : '切换至骑手视角';
     if (el['btn-camera'].getAttribute('aria-label') !== camera) el['btn-camera'].setAttribute('aria-label', camera);
     const muted = String(!!state.muted);
     if (el['btn-sound'].getAttribute('aria-pressed') !== muted) {
@@ -290,7 +285,7 @@ export function createUI(action, input) {
     el.needle.setAttribute('transform', `rotate(${angleOf(shownKmh).toFixed(2)})`);
     sweep.setAttribute('stroke-dasharray', `${((clamp(shownKmh, 0, MAX_KMH) / MAX_KMH) * 100).toFixed(2)} 100`);
     setText(el.speed, Math.round(kmh));
-    setText(el.gear, gearFor(speed, kmh));
+    setText(el.gear, gearFor(speed));
     el.gear.classList.toggle('reverse', speed < -0.3);
 
     // 海拔与路线
