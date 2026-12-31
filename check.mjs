@@ -437,6 +437,31 @@ try {
       assert(alignment > 0.7, `车头与镜头前方夹角过大，dot=${alignment.toFixed(2)}`);
     });
 
+    await check('四款座驾均可切换且带前后灯', async () => {
+      for (const id of ['gsx8s', '175v', '450sr', '368g']) {
+        const info = await page.evaluate((bid) => {
+          window.game.action('selectBike', bid);
+          for (let i = 0; i < 2; i++) window.game.step(1 / 60);
+          let head = 0, tail = 0, meshes = 0;
+          window.game.car.traverse((o) => {
+            if (o.isMesh) meshes++;
+            if (o.name === 'headLamp') head++;
+            if (o.name === 'tailLamp') tail++;
+          });
+          return {
+            name: window.game.car.name, head, tail, meshes,
+            label: document.getElementById('bike-brand').textContent,
+            pressed: [...document.querySelectorAll('#start-bikes [data-bike]')]
+              .find(b => b.getAttribute('aria-pressed') === 'true')?.dataset.bike,
+          };
+        }, id);
+        assert(info.head > 0 && info.tail > 0, `${id} 缺少前后灯：${JSON.stringify(info)}`);
+        assert(info.label.includes(info.name.split(' ').pop()), `${id} 车型名称不同步：${info.name} / ${info.label}`);
+        assert(info.pressed === id, `${id} 选择器未高亮`);
+        assert(info.meshes > 20, `${id} 模型为空`);
+      }
+    });
+
     await check('无自带 rAF：不调用 step 时状态不动', async () => {
       await reset(testS);
       await holding(['KeyW'], () => step(60));

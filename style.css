@@ -641,12 +641,19 @@ kbd {
   .bike-picker > span { display: none; }
   .bike-picker button { padding-inline: 8px; gap: 5px; }
 }
+@media (max-width: 430px) {
+  .bike-picker { gap: 2px; padding: 3px; font-size: 11px; }
+  .bike-picker button { padding-inline: 7px; gap: 4px; }
+  .bike-picker button::before { width: 10px; height: 10px; }
+}
 @media (max-width: 380px), (orientation: landscape) and (max-width: 690px) {
   .bike-picker button { padding-inline: 5px; gap: 4px; }
   .bike-picker button::before { width: 9px; height: 9px; }
 }
 @media (max-width: 350px) {
-  .bike-picker { font-size: 11px; }
+  .bike-picker { gap: 1px; padding: 3px 2px; font-size: 10px; }
+  .bike-picker button { padding-inline: 4px; gap: 3px; }
+  .bike-picker button::before { width: 8px; height: 8px; }
   .pause { padding-inline: 12px; }
 }
 @media (max-width: 800px) {

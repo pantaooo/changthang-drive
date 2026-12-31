@@ -12,7 +12,7 @@
 | rock_diff.jpg、rock_nor.jpg | Poly Haven，[Cliff Side](https://polyhaven.com/a/cliff_side) | CC0 | 可以 / 可以 |
 | scree_diff.jpg | Poly Haven，[Brown Mud Rocks 01](https://polyhaven.com/a/brown_mud_rocks_01) | CC0 | 可以 / 可以 |
 
-[Poly Haven 的许可](https://polyhaven.com/license)针对素材文件，不包括网站截图、预览渲染、标志等。贴图经过压缩或合成；本项目对上述处理的自有部分允许随基础版按 ISC 使用。`preview.jpg`、`gsx8s.jpg` 与 `175v.jpg` 为游戏截图。基础版车辆、地形、经幡和音效由源码生成。
+[Poly Haven 的许可](https://polyhaven.com/license)针对素材文件，不包括网站截图、预览渲染、标志等。贴图经过压缩或合成；本项目对上述处理的自有部分允许随基础版按 ISC 使用。`preview.jpg`、`gsx8s.jpg`、`175v.jpg` 与 `450sr.jpg` 为游戏截图。基础版车辆、地形、经幡和音效由源码生成。
 
 运行时依赖 Three.js 使用 MIT 许可，须保留版权及许可声明。构建脚本将其和本项目声明写入 HTML，二次分发时请保留。
 

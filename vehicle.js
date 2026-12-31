@@ -5,6 +5,7 @@ import { Batch, box, cyl, disc, ring, group, lettering, makeCanvas, canvasTextur
 import { buildRider } from './rider.js';
 import { build175V } from './zontes175v.js';
 import { buildSuzuki } from './suzuki.js';
+import { build450SR } from './cfmoto450sr.js';
 const PI = Math.PI;
 
 const MIRROR_W = 512, MIRROR_H = 240, MIRROR_FOV = 34;
@@ -60,15 +61,18 @@ function materials() {
     tail: finish('brake', 0xbb0104, 0.29, 0.15, { emissive: 0xff0702 }),
     fabric: finish('textile', 0x30353b, 0.92),
     ivory: finish('ceramic', 0xe2e1d9, 0.29, 0.24),
+    rim: finish('rimRed', 0xd21c16, 0.28, 0.3, { envMapIntensity: 0.85 }),
+    smoke: finish('screenSmoke', 0x0e141c, 0.12, 0.3, { transparent: true, opacity: 0.6, depthWrite: false }),
   };
 }
 
 function makeWheel(parent, front, m, bike) {
-  const street = bike.id === 'gsx8s';
-  const roadTyre = bike.id !== '368g';
+  const sport = bike.style === 'sport';
+  const dualFront = bike.id === 'gsx8s';
+  const roadTyre = bike.style !== 'scooter';
   const { radius, width, rim } = front ? bike.front : bike.rear;
   const section = width / 2;
-  const rimMat = street ? m.paint : m.trim;
+  const rimMat = sport ? m.rim : roadTyre ? m.paint : m.trim;
   const wheel = group(parent, front ? 'frontWheel' : 'rearWheel');
   const b = new Batch();
   // 胎宽和胎壁高度独立，防止宽胎遮住轮圈。街胎有弧形排水槽，368G 使用块状胎纹。
@@ -110,8 +114,9 @@ function makeWheel(parent, front, m, bike) {
         [side * 0.056, 0.041 * Math.sin(h), 0.041 * Math.cos(h)], 0.0023, 5));
     }
   }
-  const rotor = Math.min(rim * 0.74, front ? (street ? 0.155 : 0.147) : 0.117);
-  const offsets = front ? (street ? [-0.071, 0.071] : [-0.071]) : [0.084];
+  // 450SR 前 320 mm、后 220 mm 单碟；GSX-8S 为前双碟。
+  const rotor = Math.min(rim * 0.74, front ? (sport ? 0.16 : dualFront ? 0.155 : 0.147) : sport ? 0.11 : 0.117);
+  const offsets = front ? (dualFront ? [-0.071, 0.071] : [-0.071]) : [0.084];
   for (const x of offsets) {
     b.add(m.steel, new THREE.RingGeometry(rotor - 0.034, rotor, 64).rotateY(PI / 2).translate(x, 0, 0));
     for (let i = 0; i < 36; i++) {
@@ -288,8 +293,9 @@ function positionLights(body, m) {
 function buildDisplay(body, m, bike) {
   const dash = group(body, 'TFT', 0, 1.155, -0.588);
   dash.rotation.x = -0.49;
-  const street = bike.id === 'gsx8s';
-  if (street) {
+  const street = bike.style === 'street';
+  const sport = street || bike.style === 'sport';
+  if (sport) {
     dash.scale.setScalar(0.72);
     dash.position.set(0, 1.053, -0.545);
     dash.rotation.x = -0.64;
@@ -323,7 +329,7 @@ function buildDisplay(body, m, bike) {
     c.font = 'italic 800 31px Arial';
     c.fillStyle = '#d8e4ed';
     c.fillText(bike.brand, 20, 40);
-    c.fillStyle = street ? '#51caff' : '#ff9253';
+    c.fillStyle = sport ? (street ? '#51caff' : '#ff6052') : '#ff9253';
     c.textAlign = 'right';
     c.fillText(bike.model, 492, 40);
     for (let n = 0; n < 36; n++) {
@@ -347,7 +353,7 @@ function buildDisplay(body, m, bike) {
   };
 }
 
-function buildBars(bars, m, mirrorMat, handGuards) {
+function buildBars(bars, m, mirrorMat, handGuards, style) {
   const b = new Batch(), mirrors = [];
   b.add(m.trim, place(cyl(0.041, 0.048, 0.15), 0, -0.074, 0));
   b.add(m.alloy, rbox(0.149, 0.036, 0.076, 0.009));
@@ -364,11 +370,18 @@ function buildBars(bars, m, mirrorMat, handGuards) {
       b.add(m.paint, place(rbox(0.211, 0.094, 0.058), s * 0.328, 0.086, -0.045, 0.15, -s * 0.12, s * 0.086));
       b.add(m.alloy, place(rbox(0.163, 0.015, 0.061), s * 0.329, 0.087, -0.046, 0.15, -s * 0.12, s * 0.086));
     }
-    b.add(m.trim, pipe([[s * 0.209, 0.068, 0.023], [s * 0.244, 0.137, -0.033], [s * 0.372, 0.264, -0.073]], 0.01, 7));
-    const mirror = group(bars, s < 0 ? 'mirrorLeft' : 'mirrorRight', s * 0.385, 0.277, -0.079);
-    mirror.rotation.set(-0.19, -s * 0.38, s * 0.156, 'YXZ');
+    // 450SR 后视镜装在车头上部两侧，黑色短支杆与外壳贴近风挡。
+    const sport = style === 'sport';
+    if (sport) {
+      b.add(m.trim, pipe([[s * 0.209, 0.068, 0.023], [s * 0.262, 0.09, -0.09], [s * 0.305, 0.105, -0.19]], 0.011, 7));
+    } else {
+      b.add(m.trim, pipe([[s * 0.209, 0.068, 0.023], [s * 0.244, 0.137, -0.033], [s * 0.372, 0.264, -0.073]], 0.01, 7));
+    }
+    const mirror = group(bars, s < 0 ? 'mirrorLeft' : 'mirrorRight',
+      s * (sport ? 0.305 : 0.385), sport ? 0.108 : 0.277, sport ? -0.195 : -0.079);
+    mirror.rotation.set(-0.17, -s * (sport ? 0.28 : 0.38), s * 0.14, 'YXZ');
     const backing = new Batch();
-    backing.add(m.trim, rbox(0.173, 0.102, 0.051, 0.025));
+    backing.add(m.trim, rbox(sport ? 0.152 : 0.173, sport ? 0.084 : 0.102, 0.048, 0.024));
     backing.add(m.lens, place(rbox(0.154, 0.082, 0.009), 0, 0, 0.023));
     backing.build(mirror, 'housing');
     const live = new THREE.Mesh(mirrorGeometry(0.149, 0.076, 0.021, 0.5 + s * 0.239, 0.51, 0.55), mirrorMat);
@@ -382,8 +395,9 @@ function buildBars(bars, m, mirrorMat, handGuards) {
 }
 
 export function createVehicle(environment, bike) {
-  const street = bike.id === 'gsx8s';
-  const compact = bike.id === '175v';
+  const street = bike.style === 'street';
+  const compact = bike.style === 'compact';
+  const sport = bike.style === 'sport';
   const axle = bike.wheelbase / 2;
   const root = new THREE.Group();
   root.name = bike.brand + ' ' + bike.model;
@@ -399,15 +413,24 @@ export function createVehicle(environment, bike) {
     m.paint.color.set(bike.swatch);
     m.paint.roughness = 0.31;
     m.paint.clearcoatRoughness = 0.16;
+  } else if (sport) {
+    // 450SR 星光白底漆，配红色轮圈与黑色拉花。
+    m.paint.name = 'pearlWhite';
+    m.paint.color.setHex(0xf1f0ea);
+    m.paint.metalness = 0.12;
+    m.paint.roughness = 0.23;
+    m.paint.clearcoatRoughness = 0.07;
+    m.paint.envMapIntensity = 0.74;
   }
   // 漆面与镜片单独调反射强度，保持地形照明不变。
-  for (const mat of [m.paint, m.lens, m.steel, m.alloy]) mat.envMap = environment;
+  for (const mat of [m.paint, m.rim, m.lens, m.steel, m.alloy]) mat.envMap = environment;
   const fork = group(root, 'steering', 0, bike.front.radius, -axle);
   const front = makeWheel(fork, true, m, bike);
   const rear = makeWheel(root, false, m, bike);
   rear.position.set(0, bike.rear.radius, axle);
   if (street) buildSuzuki(body, fork, rear, m, bike);
   else if (compact) build175V(body, fork, m, bike);
+  else if (sport) build450SR(body, fork, rear, m, bike);
   else {
     buildChassis(body, fork, m, bike);
     buildFairing(body, m);
@@ -416,10 +439,12 @@ export function createVehicle(environment, bike) {
   const bars = group(body, 'bars', 0, 1.055, -0.389);
   if (street) bars.position.set(0, 0.962, -0.399);
   if (compact) bars.position.set(0, 0.962, -0.341);
+  if (sport) bars.position.set(0, 0.955, -0.398);
   const display = buildDisplay(body, m, bike);
   const rider = buildRider(body, bars, m, bike);
   const eye = street ? new THREE.Vector3(0, 1.48, 0.074) : new THREE.Vector3(0, 1.526, 0.137);
   if (compact) eye.set(0, 1.484, 0.122);
+  if (sport) eye.set(0, 1.33, -0.2);
   let cockpitState = false;
 
   function update(drive, cockpit) {
@@ -445,7 +470,7 @@ export function createVehicle(environment, bike) {
   const mirrorMat = new THREE.MeshBasicMaterial({ map: mirrorTarget.texture, color: 0xe4ebef, fog: false, toneMapped: false });
   mirrorMat.name = 'liveMirror';
 
-  const liveMirrors = buildBars(bars, m, mirrorMat, bike.id === '368g');
+  const liveMirrors = buildBars(bars, m, mirrorMat, bike.id === '368g', bike.style);
   let mirrorValid = false, mirrorDue = 0;
   const setLive = (on) => { for (const m of liveMirrors) m.visible = on; };
   /** 瞬移 / 重开后调用：下一次 renderMirrors 立即刷新 */

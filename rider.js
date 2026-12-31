@@ -88,13 +88,15 @@ function buildHelmet(torso, m) {
 
 // 肘、膝连接两段带护具的衣袖和裤腿，手套随车把，低速时左脚落地。
 export function buildRider(body, bars, m, bike) {
-  const street = bike.id === 'gsx8s';
-  const compact = bike.id === '175v';
+  const street = bike.style === 'street';
+  const compact = bike.style === 'compact';
+  const sport = bike.style === 'sport';
   const rider = group(body, 'rider');
   const b = new Batch();
   const torso = group(rider, 'jacket', 0, 0.892, 0.241);
   if (street) torso.position.set(0, 0.906, 0.186);
   if (compact) torso.position.set(0, 0.861, 0.186);
+  if (sport) torso.position.set(0, 0.855, 0.128);
   const jacket = shell([[-0.075, -0.11, 0.136, 0.159], [0.003, -0.134, 0.147, 0.18],
     [0.141, -0.109, 0.132, 0.147], [0.296, -0.132, 0.14, 0.178],
     [0.397, -0.124, 0.119, 0.21], [0.451, -0.089, 0.085, 0.176], [0.465, -0.076, 0.069, 0.098]]);
@@ -216,6 +218,9 @@ export function buildRider(body, bars, m, bike) {
       if (street) {
         knee.set(s * (0.204 + 0.063 * f), 0.614 - f * 0.115, -0.071 + f * 0.132);
         boot.position.set(s * (0.194 + f * 0.13), 0.414 - f * 0.324, 0.216 - f * 0.054);
+      } else if (sport) {
+        knee.set(s * (0.198 + 0.07 * f), 0.632 - f * 0.13, -0.038 + f * 0.145);
+        boot.position.set(s * (0.192 + f * 0.132), 0.43 - f * 0.335, 0.262 - f * 0.07);
       } else if (compact) {
         knee.set(s * (0.174 + 0.096 * f), 0.665 - f * 0.187, -0.133 + f * 0.163);
         boot.position.set(s * (0.157 + 0.16 * f), 0.376 - f * 0.286, -0.059 + f * 0.197);
@@ -228,7 +233,7 @@ export function buildRider(body, bars, m, bike) {
       shin(knee, boot.position, !cockpit);
     };
   });
-  const posture = street ? -0.36 : compact ? -0.16 : -0.227;
+  const posture = street ? -0.36 : sport ? -0.74 : compact ? -0.16 : -0.227;
   const seat = torso.position.clone();
   const yaw = new THREE.Quaternion();
   return ({ speed, steer, lean, water }, cockpit) => {
